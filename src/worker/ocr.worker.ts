@@ -239,10 +239,11 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
               ? rawBoxes
               : rawBoxes.filter((b) => {
                   if (b.kind === 'sfx') return false;
+                  if (SfxGate.isTiltedQuad(b, 12)) return false;
+                  if (isComicDet && b.kind === 'dialogue') return true;
                   if (SfxGate.isStylizedVisualSfx(fullPageImg, b)) return false;
                   if (!isComicDet && !SfxGate.isCleanFlatBackground(fullPageImg, b)) {
-                    if (SfxGate.isTiltedQuad(b)) return false;
-                    if (b.height >= 28 && !SfxGate.hasFlatNeutralInterior(fullPageImg, b)) return false;
+                    if (b.height >= 38 && !SfxGate.hasFlatNeutralInterior(fullPageImg, b)) return false;
                   }
                   return true;
                 });
@@ -280,7 +281,9 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             const gapBoxes = ChamberGapScanner.recoverMissedLines(fullPageImg, boxes);
             if (gapBoxes.length > 0) boxes.push(...gapBoxes);
             if (!translateSfx) {
-              const filtered = boxes.filter((b) => !SfxGate.isStylizedVisualSfx(fullPageImg, b));
+              const filtered = boxes.filter(
+                (b) => (isComicDet && b.kind === 'dialogue') || !SfxGate.isStylizedVisualSfx(fullPageImg, b)
+              );
               boxes.length = 0;
               boxes.push(...filtered);
             }

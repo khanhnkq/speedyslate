@@ -269,6 +269,20 @@ describe('SfxGate.isStylizedVisualSfx', () => {
     const noisySmallBox: BoundingBox = { x: 60, y: 60, width: 120, height: 24 };
     paintFuchidoriBars(foliage, noisySmallBox);
     expect(SfxGate.isStylizedVisualSfx(foliage, noisySmallBox)).toBe(true);
+
+    // Semi-transparent grey-white bubble over dark art with upright outlined dialogue (18-24px) passes
+    const translucentGrey = makeImg(320, 200, 175, 175, 178);
+    fillRect(translucentGrey, 140, 20, 140, 160, 118, 118, 124); // dark character shoulder showing through bubble
+    const translucentBox: BoundingBox = { x: 80, y: 80, width: 110, height: 20 };
+    paintFuchidoriBars(translucentGrey, translucentBox);
+    expect(SfxGate.isStylizedVisualSfx(translucentGrey, translucentBox)).toBe(false);
+
+    // Translucent colored bubble over shaded art with smooth transitions (sat ~45, low edgeRatio) passes
+    const translucentColor = makeImg(320, 200, 225, 185, 180);
+    fillRect(translucentColor, 150, 20, 130, 160, 165, 125, 120);
+    const colorDlgBox: BoundingBox = { x: 80, y: 80, width: 110, height: 22 };
+    paintFuchidoriBars(translucentColor, colorDlgBox);
+    expect(SfxGate.isStylizedVisualSfx(translucentColor, colorDlgBox)).toBe(false);
   });
 });
 
@@ -318,6 +332,39 @@ describe('SfxGate.isBurstOnomatopoeia', () => {
     fillRect(tightBubble, 76, 68, 70, 14, 15, 15, 15);
     for (const shouted of ['NOOO!', 'GASP!', 'SHH!', 'SIGH...']) {
       expect(SfxGate.isBurstOnomatopoeia(tightBubble, mkItem(shouted, tightDlgBox))).toBe(false);
+    }
+  });
+
+  it('catches mixed-case PP-OCRv5/v6 SFX, repeated-syllable SFX, and Katakana SFX while sparing multi-word dialogue', () => {
+    const foliage = makeImg(320, 220, 255, 255, 255);
+    paintNoisyFoliage(foliage, 0, 0, 320, 220);
+    const box: BoundingBox = { x: 50, y: 50, width: 140, height: 32 };
+
+    for (const sfx of ['Huff', 'Shwip', 'Grab!', 'Hehehe...', 'Droop', 'Fwump', 'Splat', 'Kwaaa!!!', 'Huff huff', 'ゴゴゴ', 'ドン!', 'バサッ']) {
+      expect(SfxGate.isBurstOnomatopoeia(foliage, mkItem(sfx, box))).toBe(true);
+    }
+
+    // Two-word dialogue containing an SFX verb must NEVER be dropped
+    expect(SfxGate.isBurstOnomatopoeia(foliage, mkItem('Grab him!', box))).toBe(false);
+    expect(SfxGate.isBurstOnomatopoeia(foliage, mkItem('Slap me', box))).toBe(false);
+    expect(SfxGate.isBurstOnomatopoeia(foliage, mkItem('Tap it', box))).toBe(false);
+
+    // Open white gutter SFX (borderless white margin) + oversized brush SFX MUST be dropped
+    const openWhite = makeImg(320, 220, 255, 255, 255);
+    const gutterBox: BoundingBox = { x: 80, y: 60, width: 120, height: 28 };
+    for (const gutterSfx of ['TAP', 'DING', 'FLICK', 'HAA', 'Haaa...', 'Ha', 'Ha...', 'Tap-tap', 'Ding-dong', 'Ba-dum']) {
+      expect(SfxGate.isBurstOnomatopoeia(openWhite, mkItem(gutterSfx, gutterBox))).toBe(true);
+    }
+    expect(SfxGate.isBurstOnomatopoeia(openWhite, mkItem('TAP', { x: 60, y: 40, width: 180, height: 120 }))).toBe(true);
+
+    // Katakana, "Grab!", "HA!", and "HAA..." inside an enclosed white speech bubble stay intact
+    const enclosedBubble = makeImg(320, 220, 90, 120, 140);
+    fillRect(enclosedBubble, 36, 36, 168, 60, 15, 15, 15);
+    fillRect(enclosedBubble, 38, 38, 164, 56, 255, 255, 255);
+    const inBubbleBox: BoundingBox = { x: 46, y: 48, width: 140, height: 30 };
+    fillRect(enclosedBubble, 60, 56, 70, 14, 15, 15, 15);
+    for (const spoken of ['Grab!', 'ゴゴゴ', 'HA!', 'HAA...']) {
+      expect(SfxGate.isBurstOnomatopoeia(enclosedBubble, mkItem(spoken, inBubbleBox))).toBe(false);
     }
   });
 

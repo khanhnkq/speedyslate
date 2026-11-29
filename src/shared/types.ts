@@ -117,12 +117,21 @@ export interface OcrModelPreset {
   name: string;
   description: string;
   totalSizeMb: number;
+  supportsWebGpu: boolean;
+  recommended?: boolean;
   files: {
     detUrl: string;
     recUrl: string;
     keysUrl: string;
     det2Url?: string;
   };
+}
+
+export interface NonWebGpuModelNote {
+  id: string;
+  name: string;
+  reason: string;
+  replacementId: string;
 }
 
 export type ModelDownloadStatus = 'not_downloaded' | 'downloading' | 'ready' | 'error';

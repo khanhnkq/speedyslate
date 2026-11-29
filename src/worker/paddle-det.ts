@@ -198,13 +198,19 @@ export class PaddleDetEngine implements ITextDetector {
               const newTop = Math.min(topA, topB);
               const newBot = Math.max(botA, botB);
 
+              const maxTilt =
+                Math.abs(cur.angleDeg ?? 0) >= Math.abs(other.angleDeg ?? 0)
+                  ? cur.angleDeg
+                  : other.angleDeg;
+
               cur = {
                 x: newLeft,
                 y: newTop,
                 width: mergedW,
                 height: newBot - newTop,
                 confidence: Math.max(cur.confidence || 0, other.confidence || 0),
-                kind: cur.kind ?? other.kind
+                kind: cur.kind ?? other.kind,
+                ...(maxTilt !== undefined ? { angleDeg: maxTilt } : {})
               };
 
               used.add(j);

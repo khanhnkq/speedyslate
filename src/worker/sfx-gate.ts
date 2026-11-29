@@ -20,7 +20,7 @@ const DIALOGUE_ALLOWLIST = new Set(
   'NO YES YEAH YEP NAH NOPE WAIT WHAT WHY WHO HOW WHERE WHEN STOP DIE HUH AH OH OK OKAY HEY HI BYE RUN HELP PLEASE SORRY THANKS FINE GOOD WELL LOOK HERE THERE COME GO STAY NOT NOW THEN SIR MOM DAD BRO SIS HMM HM UH UM EH DONT DON\'T CANT CAN\'T IM I\'M YOU ME WE HE SHE IT THEY THIS THAT KILL STILL FALL COOL FULL CALL TELL HELL REAL SURE TRUE MINE YOURS DEAD DONE GONE BACK AWAY UP DOWN OUT IN ON OFF SO TOO VERY MORE LESS'.split(' ')
 );
 const SFX_LEXICON = new Set(
-  'KWAA KWAAA WAA WAAA SPLAT THWACK HUFF SHWIP FUU FUUU RUSTLE BAM BOOM CRACK WHOOSH SPLASH GASP SOB CREAK SLAM THUD BANG ZAP POP SWISH CLANK ROAR WHAM POW SMASH CRASH SNAP SLASH SWOOSH WOOSH THUMP BUMP CLASH CLANG DING BUZZ HISS GROWL SNARL HOWL PANT WHEEZE SNIFF GULP CHOMP CRUNCH SQUISH SPLURT DRIP PLOP POOF PUFF FWOOSH KABOOM KRACK KRAK SHING SCHWING SHRAK THWUMP BOING BONK THOCK CLICK CLACK SCREECH SHRIEK WAIL YELP ZING ZOOM VROOM RATTLE RUMBLE SIZZLE FIZZ SHATTER CRUMBLE FLINCH TWITCH GLARE SMIRK SIGH GROAN MOAN GRUNT SNORE SLURP SMACK SLAP WHIP SHRED SPARK FLASH SHIVER TREMBLE BEEP HONK GYAA KYAA AAAH GAAH UGHH GRR GRRR BZZ BZZZ TSS PSS SHH FSH KSH VSH WSH TSK SFX'.split(' ')
+  'KWAA KWAAA WAA WAAA SPLAT THWACK HUFF SHWIP FUU FUUU RUSTLE BAM BOOM CRACK WHOOSH SPLASH GASP SOB CREAK SLAM THUD BANG ZAP POP SWISH CLANK ROAR WHAM POW SMASH CRASH SNAP SLASH SWOOSH WOOSH THUMP BUMP CLASH CLANG DING BUZZ HISS GROWL SNARL HOWL PANT WHEEZE SNIFF GULP CHOMP CRUNCH SQUISH SPLURT DRIP PLOP POOF PUFF FWOOSH KABOOM KRACK KRAK SHING SCHWING SHRAK THWUMP BOING BONK THOCK CLICK CLACK SCREECH SHRIEK WAIL YELP ZING ZOOM VROOM RATTLE RUMBLE SIZZLE FIZZ SHATTER CRUMBLE FLINCH TWITCH GLARE SMIRK SIGH GROAN MOAN GRUNT SNORE SLURP SMACK SLAP WHIP SHRED SPARK FLASH SHIVER TREMBLE BEEP HONK GYAA KYAA AAAH GAAH UGHH GRR GRRR BZZ BZZZ TSS PSS SHH FSH KSH VSH WSH TSK SFX DROOP FWUMP DUN JOLT THROB SQUELCH SCHLUCK PLAP FAP SPLOOSH SLOSH WHOOM THOOM FWOOM SWOOM BADUMP CLATTER SQUEAK SQUEEZE SNICKER CHUCKLE SHUDDER BLAM CLINK TREMOR GRAB SHLURP GLOP TAP TAPTAP FLICK HAA HAAA HA HAAH PAT POKE KNOCK CLUNK THUNK CLAP STOMP STEP SLIDE SHUFFLE SWAY TICK TOCK CHIME JINGLE TINGLE BLINK GLANCE NOD SWALLOW GIGGLE WIGGLE JIGGLE BOUNCE CRINKLE CRUMPLE RIP TEAR SNIP ZIP UNZIP WHIR WHIRR HUM HUMM RING BZZT DONG DUM BA SHWOOSH SHWOO FLICKER SHINE GLOW MUNCH SPURT WHACK'.split(' ')
 );
 const SFX_CLUSTER_RE = /^(?:KW|SHW|THW|FW|KSH|VSH|TSK|GRR|BZZ|ZRR|FUU|WAA|GYA|KYA)[A-Z]*$/;
 
@@ -154,6 +154,13 @@ export class SfxGate {
     }
     if (box.height >= 52 && bg.sat >= 35 && (bg.topBotDiff >= 20 || bg.std >= 16)) return true;
     if (bg.sat >= 28 || (bg.luma >= 60 && bg.luma <= 205)) {
+      if (
+        box.height < 36 &&
+        !this.isTiltedQuad(box, 12) &&
+        (bg.sat < 20 || bg.edgeRatio < 0.35)
+      ) {
+        return false;
+      }
       return this.hasFuchidoriStrokes(data, w, bx0, by0, bx1, by1, bg.luma);
     }
     return false;
@@ -161,20 +168,25 @@ export class SfxGate {
 
   public static isBurstOnomatopoeia(pageImg: PagePixelBuffer, item: DialogueItem): boolean {
     if (!this.looksLikeSfxText(item.originalText)) return false;
-    const { data, width: w, height: h } = pageImg;
+    const { width: w, height: h } = pageImg;
     const bx0 = Math.max(0, Math.floor(item.box.x)), by0 = Math.max(0, Math.floor(item.box.y));
     const bx1 = Math.min(w - 1, Math.ceil(item.box.x + item.box.width) - 1);
     const by1 = Math.min(h - 1, Math.ceil(item.box.y + item.box.height) - 1);
-    if (bx1 - bx0 < 4 || by1 - by0 < 4 || this.hasFlatNeutralInterior(pageImg, item.box)) return false;
+    if (bx1 - bx0 < 4 || by1 - by0 < 4) return false;
 
     const bg = this.sampleBgSummary(pageImg, bx0, by0, bx1, by1);
-    if (bg.sat >= 28 || bg.topBotDiff >= 20 || bg.std >= 16) return true;
-    if (!this.isCleanFlatBackground(pageImg, item.box)) return true;
-    return this.hasFuchidoriStrokes(data, w, bx0, by0, bx1, by1, bg.luma);
+    if (
+      item.box.height < 42 &&
+      this.hasFlatNeutralInterior(pageImg, item.box) &&
+      this.hasEnclosingBoxBorder(pageImg, bx0, by0, bx1, by1, bg.luma, 140)
+    ) {
+      return false;
+    }
+    return true;
   }
 
   private static hasEnclosingBoxBorder(
-    img: PagePixelBuffer, bx0: number, by0: number, bx1: number, by1: number, paperLuma: number
+    img: PagePixelBuffer, bx0: number, by0: number, bx1: number, by1: number, paperLuma: number, maxDist = 16
   ): boolean {
     const { data, width: w, height: h } = img;
     const N = 5, lerp = (a: number, b: number, k: number) => Math.round(a + ((b - a) * (k + 1)) / (N + 1));
@@ -182,7 +194,7 @@ export class SfxGate {
       let hits = 0;
       for (let k = 0; k < N; k++) {
         const [sx, sy] = getStart(k);
-        for (let d = 1; d <= 16; d++) {
+        for (let d = 1; d <= maxDist; d++) {
           const x = sx + dx * d, y = sy + dy * d;
           if (x < 0 || x >= w || y < 0 || y >= h) break;
           if (Math.abs(pxLuma(data, (y * w + x) * 4) - paperLuma) > 45) { hits++; break; }
@@ -201,17 +213,24 @@ export class SfxGate {
   private static looksLikeSfxText(rawText: string): boolean {
     const trimmed = rawText.trim();
     if (!trimmed) return false;
-    const tokens = trimmed.split(/\s+/);
-    if (tokens.length < 1 || tokens.length > 2) return false;
-    let anySfx = false, allAllowlisted = true;
+    if (/^[\u30A0-\u30FFー・!！?？…~\s]{1,12}$/.test(trimmed) && /[\u30A0-\u30FF]/.test(trimmed)) {
+      return true;
+    }
+    const tokens = trimmed.split(/[\s\-~–—]+/).filter(Boolean);
+    if (tokens.length < 1 || tokens.length > 3) return false;
+    let allSfx = true, allAllowlisted = true;
     for (const rawTok of tokens) {
       const alpha = rawTok.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').replace(/[^A-Za-z]/g, '');
-      if (alpha.length < 2 || alpha.length > 16 || alpha !== alpha.toUpperCase()) return false;
-      const hasRep = /(.)\1{2,}/.test(alpha), inAllow = DIALOGUE_ALLOWLIST.has(alpha);
-      if (!inAllow || hasRep) allAllowlisted = false;
-      if (hasRep || SFX_LEXICON.has(alpha) || (!inAllow && SFX_CLUSTER_RE.test(alpha))) anySfx = true;
+      if (alpha.length < 2 || alpha.length > 16) return false;
+      const upper = alpha.toUpperCase();
+      const hasRep = /(.)\1{2,}/.test(upper);
+      const hasRepSyllable = /^([A-Z]{2,3})\1{1,}$/.test(upper);
+      const inAllow = DIALOGUE_ALLOWLIST.has(upper);
+      if (!inAllow || hasRep || hasRepSyllable) allAllowlisted = false;
+      const tokIsSfx = hasRep || hasRepSyllable || SFX_LEXICON.has(upper) || (!inAllow && SFX_CLUSTER_RE.test(upper));
+      if (!tokIsSfx) allSfx = false;
     }
-    return anySfx && !allAllowlisted;
+    return allSfx && !allAllowlisted;
   }
 
   private static hasFuchidoriStrokes(

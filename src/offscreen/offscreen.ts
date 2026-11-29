@@ -82,9 +82,9 @@ async function ensureModel(modelId?: string, useWebGpu = true): Promise<OcrBacke
   if (!targetId) {
     try {
       const settings = await StorageService.getSettings();
-      targetId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+      targetId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
     } catch {
-      targetId = OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+      targetId = OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
     }
   }
 

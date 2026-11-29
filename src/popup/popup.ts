@@ -44,7 +44,7 @@ class PopupController {
       cardsContainer,
       storageLabel,
       this.statusBadge,
-      this.settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa',
+      this.settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual',
       async (newModelId) => {
         this.settings.activeOcrModelId = newModelId;
         await StorageService.saveSettings(this.settings);

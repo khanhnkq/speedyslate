@@ -1,6 +1,6 @@
 import browser from 'webextension-polyfill';
 import { ModelDbService } from '../shared/model-db';
-import { OCR_MODEL_PRESETS } from '../shared/presets';
+import { NON_WEBGPU_MODEL_NOTES, OCR_MODEL_PRESETS } from '../shared/presets';
 import { OcrModelPreset } from '../shared/types';
 
 export class ModelHubController {
@@ -55,6 +55,7 @@ export class ModelHubController {
       // Status badge text & style
       const badgeCls = isDownloaded ? 'ready' : 'not_downloaded';
       const badgeText = isDownloaded ? `✓ Đã tải (${sizeMb} MB)` : 'Chưa tải';
+      const gpuLabel = preset.recommended ? '⚡ Full WebGPU • Ưu tiên' : '⚡ Full WebGPU';
 
       card.innerHTML = `
         <div class="model-card-top">
@@ -62,7 +63,7 @@ export class ModelHubController {
             <div class="model-radio-circle"></div>
             <div class="model-title-block">
               <span class="model-title" title="${preset.name}">${preset.name}</span>
-              <span class="model-size-label">Kích thước: ~${preset.totalSizeMb} MB</span>
+              <span class="model-size-label">~${preset.totalSizeMb} MB • <span class="model-gpu-tag">${gpuLabel}</span></span>
             </div>
           </div>
           <span class="model-card-badge ${badgeCls}">${badgeText}</span>
@@ -118,6 +119,19 @@ export class ModelHubController {
       }
 
       this.container.appendChild(card);
+    }
+
+    if (NON_WEBGPU_MODEL_NOTES.length > 0) {
+      const noteBox = document.createElement('div');
+      noteBox.className = 'model-non-gpu-note';
+      const itemsHtml = NON_WEBGPU_MODEL_NOTES.map(
+        (n) => `<li><strong>${n.id}</strong>: ${n.reason} (Ưu tiên thay bằng <code>${n.replacementId}</code>)</li>`
+      ).join('');
+      noteBox.innerHTML = `
+        <div class="model-non-gpu-title">Ghi chú model không dùng WebGPU (đã gỡ):</div>
+        <ul class="model-non-gpu-list">${itemsHtml}</ul>
+      `;
+      this.container.appendChild(noteBox);
     }
 
     this.updateActiveStatusBadge(downloadedMap);

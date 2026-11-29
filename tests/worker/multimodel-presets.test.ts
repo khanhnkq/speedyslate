@@ -12,14 +12,13 @@ function makeLogits(tokens: number[], numClasses: number, prob = 0.96): Float32A
 }
 
 describe('Multimodel OCR Presets: Dictionary & CTC Decoding Contracts', () => {
-  it('defines all 4 OCR presets with valid ONNX & dictionary URLs', () => {
+  it('ships only Full-WebGPU OCR presets with valid ONNX & dictionary URLs', () => {
     expect(OCR_MODEL_PRESETS.map((p) => p.id)).toEqual([
-      'comic-manga-manhwa',
-      'comic-manga-cjk',
       'ppocr-v6-multilingual',
       'ppocr-v5-english-fast'
     ]);
     for (const preset of OCR_MODEL_PRESETS) {
+      expect(preset.supportsWebGpu).toBe(true);
       expect(preset.files.detUrl).toMatch(/\.onnx$/);
       expect(preset.files.recUrl).toMatch(/\.onnx$/);
       expect(preset.files.keysUrl).toMatch(/\.txt$/);

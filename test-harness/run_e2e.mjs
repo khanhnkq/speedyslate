@@ -6,12 +6,12 @@ import esbuild from '/Users/nguyenkimquockhanh/Desktop/speedyslate/node_modules/
 
 const args = process.argv.slice(2);
 const getArg = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length) || '';
-const PRESET_ID = getArg('--preset=') || 'comic-manga-manhwa';
+const PRESET_ID = getArg('--preset=') || 'ppocr-v6-multilingual';
 const FILES_ARG = getArg('--files=');
 const LIMIT_ARG = parseInt(getArg('--limit=') || '0', 10);
 const NO_TRANSLATE = args.includes('--no-translate');
-const OUT_JSON_NAME = getArg('--out=') || (PRESET_ID === 'comic-manga-manhwa' ? 'results.json' : `results_${PRESET_ID}.json`);
-const OUT_DIR_NAME = getArg('--out-dir=') || (PRESET_ID === 'comic-manga-manhwa' ? 'results' : `results_${PRESET_ID}`);
+const OUT_JSON_NAME = getArg('--out=') || (PRESET_ID === 'ppocr-v6-multilingual' ? 'results.json' : `results_${PRESET_ID}.json`);
+const OUT_DIR_NAME = getArg('--out-dir=') || (PRESET_ID === 'ppocr-v6-multilingual' ? 'results' : `results_${PRESET_ID}`);
 
 const REPO = '/Users/nguyenkimquockhanh/Desktop/speedyslate';
 const HARNESS = path.join(REPO, 'test-harness');

@@ -538,4 +538,35 @@ describe('Audit edge cases: external hair, oval shoulders, soft borders, chamber
     expect(out[(40 * w + 42) * 4 + 3]).toBe(255);
     expect(out[(20 * w + 20) * 4 + 3]).toBe(0);
   });
+
+  it('does not block erasure when a mid-grey translucent sleeve intrudes from left edge inside light bubble', () => {
+    const w = 124, h = 46;
+    const data = makeCanvasBuffer(w, h, 217);
+    // Mid-grey translucent dark sleeve (luma 135) entering from left edge across left half of innerRect
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < 62; x++) setPixel(data, w, x, y, 135);
+    }
+    // Black text strokes on top of the translucent sleeve inside innerRect (x=12..112, y=12..34)
+    const glyphPts: Array<[number, number]> = [];
+    for (let y = 16; y <= 30; y++) {
+      for (const gx of [24, 25, 36, 37, 48, 49, 76, 77]) {
+        setPixel(data, w, gx, y, 20);
+        glyphPts.push([gx, y]);
+      }
+    }
+    const patch = EraseMasker.buildPatch(
+      { data, width: w, height: h } as ImageData,
+      0,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { x0: 12, y0: 12, x1: 112, y1: 34 }
+    );
+    expect(patch).not.toBeNull();
+    const out = patch!.pixels as Uint8ClampedArray;
+    const covered = glyphPts.filter(([gx, gy]) => out[(gy * w + gx) * 4 + 3] >= 200).length;
+    expect(covered / glyphPts.length).toBeGreaterThanOrEqual(0.98);
+  });
 });

@@ -167,12 +167,50 @@ export function computeCurvedBorderShield(
   const gapTopY = Math.max(0, innerRect.y0 - 2), gapBotY = Math.min(h - 1, innerRect.y1 + 1);
   const rectH = innerRect.y1 - innerRect.y0;
 
-  for (const c of components) {
+  const compMark = new Int32Array(total);
+  for (let ci = 0; ci < components.length; ci++) {
+    const c = components[ci];
     const spanX = c.maxX - c.minX + 1, spanY = c.maxY - c.minY + 1;
     const isSideWall = (c.minY <= gapTopY && c.maxY >= gapBotY) || ((c.touchLeft || c.touchRight) && spanY >= Math.max(10, rectH * 0.45));
     const isCornerBridge = spanX >= 8 && spanY >= 8 && ((c.touchTop && (c.touchLeft || c.touchRight) && c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.touchBot && (c.touchLeft || c.touchRight) && c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1));
     const isArchWall = (c.touchLeft && c.touchRight) || ((c.touchTop || c.touchBot) && spanX >= Math.max(24, w * 0.48) && ((c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1)));
     if (!isSideWall && !isCornerBridge && !isArchWall) continue;
+
+    if (localBg > 127) {
+      const tag = ci + 1;
+      for (let k = 0; k < c.pixels.length; k++) compMark[c.pixels[k]] = tag;
+      let innerCnt = 0, innerMidGrey = 0, innerFaceCnt = 0, innerFaceDark = 0;
+      let innerMinX = w, innerMaxX = -1;
+      for (let k = 0; k < c.pixels.length; k++) {
+        const idx = c.pixels[k], x = idx % w, y = (idx / w) | 0;
+        if (x < innerRect.x0 || x >= innerRect.x1 || y < innerRect.y0 || y >= innerRect.y1) continue;
+        innerCnt++;
+        if (lumas[idx] >= 95) innerMidGrey++;
+        if (x < innerMinX) innerMinX = x;
+        if (x > innerMaxX) innerMaxX = x;
+        const isInnerFace =
+          (x > innerRect.x0 && compMark[idx - 1] !== tag) ||
+          (x + 1 < innerRect.x1 && compMark[idx + 1] !== tag) ||
+          (y > innerRect.y0 && compMark[idx - w] !== tag) ||
+          (y + 1 < innerRect.y1 && compMark[idx + w] !== tag);
+        if (isInnerFace) {
+          innerFaceCnt++;
+          if (lumas[idx] <= 90) innerFaceDark++;
+        }
+      }
+      const rectW = innerRect.x1 - innerRect.x0;
+      const intrudesDeep =
+        (c.touchLeft && innerMaxX >= innerRect.x0 + rectW * 0.25) ||
+        (c.touchRight && innerMinX <= innerRect.x1 - rectW * 0.25);
+      if (
+        innerCnt >= 40 &&
+        innerMidGrey / innerCnt >= 0.75 &&
+        (innerCnt >= rectW * rectH * 0.15 || intrudesDeep) &&
+        (innerFaceCnt === 0 || innerFaceDark / innerFaceCnt < 0.45)
+      ) {
+        continue;
+      }
+    }
 
     let sumX = 0, sumY = 0;
     for (let k = 0; k < c.pixels.length; k++) { sumX += c.pixels[k] % w; sumY += (c.pixels[k] / w) | 0; }

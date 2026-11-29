@@ -36,7 +36,7 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
 
       case 'WARMUP_OCR': {
         const settings = await StorageService.getSettings();
-        const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+        const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
         const modelStatus = await ModelDbService.getModelStatus(modelId);
         if (modelStatus.status === 'ready') {
           await ocrWorkerClient.ensureModelLoaded(modelId, settings.useWebGpu ?? true);
@@ -47,7 +47,7 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
       case 'SET_WEBGPU': {
         await ocrWorkerClient.resetForBackendChange();
         const settings = await StorageService.getSettings();
-        const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+        const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
         const modelStatus = await ModelDbService.getModelStatus(modelId);
         if (modelStatus.status === 'ready') {
           await ocrWorkerClient.ensureModelLoaded(modelId, settings.useWebGpu ?? true);
@@ -57,7 +57,7 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
 
       case 'CHECK_MODEL_STATUS': {
         const settings = await StorageService.getSettings();
-        const modelId = msg.modelId || settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+        const modelId = msg.modelId || settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
         const status = await ModelDbService.getModelStatus(modelId);
         return { success: true, status };
       }

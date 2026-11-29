@@ -42,7 +42,7 @@ function sendWorker(msg: any, transfer?: Transferable[]): Promise<any> {
 }
 
 (window as any).__e2e = {
-  async initModels(presetId = 'comic-manga-manhwa'): Promise<any> {
+  async initModels(presetId = 'ppocr-v6-multilingual'): Promise<any> {
     const [detRes, det2Res, recRes, keysRes] = await Promise.all([
       fetch(`/models/${presetId}/det.onnx`),
       fetch(`/models/${presetId}/det2.onnx`),

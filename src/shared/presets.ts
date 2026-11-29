@@ -1,4 +1,4 @@
-import { ExtensionSettings, OcrModelPreset, ProviderType } from './types';
+import { ExtensionSettings, NonWebGpuModelNote, OcrModelPreset, ProviderType } from './types';
 
 /**
  * Pre-configured presets for all Translation API Providers
@@ -127,34 +127,12 @@ const PPU_DICT_BASE = 'https://raw.githubusercontent.com/PT-Perkasa-Pilar-Utama/
 
 export const OCR_MODEL_PRESETS: OcrModelPreset[] = [
   {
-    id: 'comic-manga-manhwa',
-    name: 'Comic & Manga AI Detector (~20MB - Chuyên Manga/Manhwa)',
-    description: 'RT-DETR-v2 chuyên Manga/Manhwa kết hợp DBNet v5 quét bù chữ dẫn truyện ngoài khung thoại.',
-    totalSizeMb: 20.4,
-    files: {
-      detUrl: 'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector-v4-s_int8.onnx',
-      det2Url: `${PPU_ONNX_BASE}/detection/PP-OCRv5_mobile_det_infer.onnx`,
-      recUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/en_PP-OCRv4_rec/model.onnx',
-      keysUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/en_PP-OCRv4_rec/dict.txt'
-    }
-  },
-  {
-    id: 'comic-manga-cjk',
-    name: 'Comic & Manga CJK Raw (~31MB - Nhật/Hàn/Trung)',
-    description: 'RT-DETR-v2 chuyên Manga kết hợp DBNet v5 quét bù & bộ nhận diện CJK 6.600+ ký tự cho bản RAW gốc.',
-    totalSizeMb: 31.1,
-    files: {
-      detUrl: 'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector-v4-s_int8.onnx',
-      det2Url: `${PPU_ONNX_BASE}/detection/PP-OCRv5_mobile_det_infer.onnx`,
-      recUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/ch_PP-OCRv4_rec/model.onnx',
-      keysUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/ch_PP-OCRv4_rec/dict.txt'
-    }
-  },
-  {
     id: 'ppocr-v6-multilingual',
-    name: 'PaddleOCR v6 Hybrid WebGPU (~25MB - Đa ngôn ngữ CJK + Latin)',
-    description: 'Kết hợp Detector v4 chuyên bắt bong bóng truyện tranh với bộ nhận diện PP-OCRv6 SVTR mới nhất chạy 100% trên WebGPU (Nhật/Hàn/Trung/Anh).',
+    name: 'PaddleOCR v6 WebGPU (~25MB - Ưu tiên Đa ngôn ngữ)',
+    description: 'Mặc định ưu tiên: Detector v4 + bộ nhận diện PP-OCRv6 SVTR chạy 100% WebGPU (Nhật/Hàn/Trung/Anh).',
     totalSizeMb: 25.0,
+    supportsWebGpu: true,
+    recommended: true,
     files: {
       detUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/det/ch_PP-OCRv4_det/model.onnx',
       recUrl: `${PPU_ONNX_BASE}/recognition/PP-OCRv6_small_rec.onnx`,
@@ -163,14 +141,31 @@ export const OCR_MODEL_PRESETS: OcrModelPreset[] = [
   },
   {
     id: 'ppocr-v5-english-fast',
-    name: 'PaddleOCR v5 English WebGPU (~12.2MB - Siêu tốc Comic/Manhwa Anh)',
-    description: 'Detector v4 bắt đủ mọi bong bóng thoại kết hợp bộ đọc PP-OCRv5 English SVTR siêu nhẹ chạy full WebGPU tốc độ cao.',
+    name: 'PaddleOCR v5 English WebGPU (~12.2MB - Siêu tốc Comic Anh)',
+    description: 'Tối ưu tốc độ: Detector v4 + bộ đọc PP-OCRv5 English SVTR siêu nhẹ chạy 100% WebGPU cho Manhwa/Comic tiếng Anh.',
     totalSizeMb: 12.2,
+    supportsWebGpu: true,
     files: {
       detUrl: 'https://huggingface.co/deepghs/paddleocr/resolve/main/det/ch_PP-OCRv4_det/model.onnx',
       recUrl: `${PPU_ONNX_BASE}/recognition/multi/en/v5/en_PP-OCRv5_mobile_rec_infer.onnx`,
       keysUrl: `${PPU_DICT_BASE}/recognition/multi/en/v5/ppocrv5_en_dict.txt`
     }
+  }
+];
+
+/** Models removed because their detector relies on CPU WASM rather than full WebGPU acceleration. */
+export const NON_WEBGPU_MODEL_NOTES: NonWebGpuModelNote[] = [
+  {
+    id: 'comic-manga-manhwa',
+    name: 'Comic & Manga AI Detector (RT-DETR-v2 INT8)',
+    reason: 'Detector INT8 (detector-v4-s_int8.onnx) không hỗ trợ WebGPU, phải chạy CPU WASM (~2.6s/trang).',
+    replacementId: 'ppocr-v5-english-fast'
+  },
+  {
+    id: 'comic-manga-cjk',
+    name: 'Comic & Manga CJK Raw (RT-DETR-v2 INT8)',
+    reason: 'Detector INT8 không hỗ trợ WebGPU, phải chạy CPU WASM (~2.6s/trang).',
+    replacementId: 'ppocr-v6-multilingual'
   }
 ];
 
@@ -278,7 +273,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   bubbleTheme: 'auto',
   autoScrollSpeed: 3,
   autoPrefetch: true,
-  activeOcrModelId: 'comic-manga-manhwa',
+  activeOcrModelId: 'ppocr-v6-multilingual',
   rateLimitDelayMs: 1200,
   useWebGpu: true,
   rotateProviders: true,

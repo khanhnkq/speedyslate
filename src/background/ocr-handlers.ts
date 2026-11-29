@@ -98,7 +98,7 @@ export async function handleOcrImage(msg: any): Promise<any> {
     }
   }
 
-  const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+  const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
   try {
     await ocrWorkerClient.ensureModelLoaded(modelId, settings.useWebGpu ?? true);
   } catch (err: any) {
@@ -190,7 +190,7 @@ export async function handleTranslateImage(msg: any): Promise<any> {
   }
 
   const settings = await StorageService.getSettings();
-  const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'comic-manga-manhwa';
+  const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
   try {
     await ocrWorkerClient.ensureModelLoaded(modelId, settings.useWebGpu ?? true);
   } catch (err: any) {

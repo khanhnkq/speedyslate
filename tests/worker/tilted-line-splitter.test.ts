@@ -52,10 +52,16 @@ describe('TiltedLineSplitter', () => {
   });
   it('splits unequal-density lines around a one-pixel bridge', () => {
     const rows = new Int32Array(52);
-    for (let y = 2; y < 21; y++) rows[y] = 180;
-    rows[21] = 1;
-    for (let y = 22; y < 37; y++) rows[y] = 30;
+    for (let y = 2; y < 21; y++) rows[y] = 200;
+    rows[21] = 2;
+    for (let y = 22; y < 37; y++) rows[y] = 16;
     expect(TiltedLineSplitter.findValleySplitRows(rows, rows.length)).toHaveLength(2);
+  });
+  it('keeps a single line with a shallow mid-stroke dip as one band', () => {
+    const rows = new Int32Array(40);
+    for (let y = 6; y < 34; y++) rows[y] = 24;
+    for (let y = 18; y < 22; y++) rows[y] = 8;
+    expect(TiltedLineSplitter.findValleySplitRows(rows, rows.length)).toEqual([]);
   });
   it('splits inverted white text tilted +6°', () => {
     const img = makeBlock(2, 6, false);
@@ -115,13 +121,34 @@ describe('TiltedLineSplitter', () => {
     ],300);
     expect(rejected).toHaveLength(2);
   });
-  it('lets a tiny horizontal token inherit its tilted neighbor angle', () => {
+  it('merges a horizontal I with a tilted word into a valid rectifiable quad', () => {
     const base = { y: 20, height: 26, confidence: 0.9, kind: 'dialogue' as const };
     const merged = PaddleDetEngine.mergeHorizontalBoxes([
       { ...base, x: 10, width: 14, angleDeg: 0 }, { ...base, x: 30, width: 80, angleDeg: -6 }
     ], 300);
     expect(merged).toHaveLength(1);
     expect(Math.abs(merged[0].angleDeg!)).toBeGreaterThanOrEqual(5);
-    expect(merged[0].quad).toHaveLength(4);
+    const quad = merged[0].quad!;
+    expect(quad).toHaveLength(4);
+    for (const [x, y] of quad) {
+      expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThan(300);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThan(100);
+    }
+    const [tl, tr, br, bl] = quad;
+    expect(tr[0]).toBeGreaterThan(tl[0]);
+    expect(br[0]).toBeGreaterThan(bl[0]);
+    expect((tl[1] + tr[1]) / 2).toBeLessThan((bl[1] + br[1]) / 2);
+
+    const width = 140, height = 100;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) data.set([255, 255, 255, 255], i * 4);
+    for (let y = 23; y < 43; y++) for (let x = 12; x < 108; x++) data.set([20, 20, 20, 255], (y * width + x) * 4);
+    const warped = PolygonDeskew.warpQuadToHorizontal({ data, width, height }, quad);
+    expect(warped).not.toBeNull();
+    expect(warped!.width).toBeGreaterThan(4);
+    expect(warped!.height).toBeGreaterThan(4);
   });
 });

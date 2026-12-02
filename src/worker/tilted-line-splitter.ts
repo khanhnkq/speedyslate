@@ -8,45 +8,52 @@ export class TiltedLineSplitter {
   static findValleySplitRows(rowInk: Int32Array, h: number, minLineH = 10): Band[] {
     const n = Math.min(h, rowInk.length);
     if (n < minLineH * 2) return [];
-    const active = rowInk.slice(0, n);
-    const max = Math.max(...active);
-    if (max < 4) return [];
-    // Use a low floor to discover candidate peaks; each valley is then tested
-    // against the smaller neighboring peak, so a long line cannot hide a short one.
-    const threshold = 2;
-    const peaks: Band[] = [];
-    let start = -1;
-    for (let y = 0; y <= n; y++) {
-      const on = y < n && active[y] > threshold;
-      if (on && start < 0) start = y;
-      if (!on && start >= 0) {
-        if (y - start >= minLineH) peaks.push({ startY: start, height: y - start });
-        start = -1;
+    let firstActive = 0;
+    while (firstActive < n && rowInk[firstActive] < 2) firstActive++;
+    let lastActive = n - 1;
+    while (lastActive >= firstActive && rowInk[lastActive] < 2) lastActive--;
+    if (lastActive - firstActive + 1 < minLineH * 2) return [];
+
+    const candidates: number[] = [];
+    const radius = minLineH * 2;
+    for (let y = firstActive + minLineH; y <= lastActive - minLineH; y++) {
+      const leftStart = Math.max(firstActive, y - radius);
+      const rightEnd = Math.min(lastActive, y + radius);
+      let leftPeak = 0, rightPeak = 0, isMinimum = true;
+      for (let row = leftStart; row < y; row++) {
+        leftPeak = Math.max(leftPeak, rowInk[row]);
+        if (rowInk[row] < rowInk[y]) isMinimum = false;
       }
-    }
-    if (peaks.length < 2) return [];
-    // Confirm each gap against its own neighboring peak heights.
-    const out: Band[] = [];
-    let bandStart = peaks[0].startY;
-    for (let i = 1; i < peaks.length; i++) {
-      const prevEnd = peaks[i - 1].startY + peaks[i - 1].height;
-      const gap = peaks[i].startY - prevEnd;
-      const leftPeak = Math.max(...active.slice(peaks[i - 1].startY, prevEnd));
-      const rightPeak = Math.max(...active.slice(peaks[i].startY, peaks[i].startY + peaks[i].height));
+      for (let row = y + 1; row <= rightEnd; row++) {
+        rightPeak = Math.max(rightPeak, rowInk[row]);
+        if (rowInk[row] < rowInk[y]) isMinimum = false;
+      }
       const localPeak = Math.min(leftPeak, rightPeak);
-      const valleyThreshold = Math.max(2, Math.floor(localPeak * 0.14));
-      const valley = gap >= 0 && Array.from(active.slice(prevEnd, peaks[i].startY)).some(v => v <= valleyThreshold);
-      if (gap >= 0 && gap <= minLineH * 2 && valley) {
-        out.push({ startY: bandStart, height: prevEnd - bandStart });
-        bandStart = peaks[i].startY;
-      } else {
-        out.push({ startY: bandStart, height: prevEnd - bandStart });
-        bandStart = peaks[i].startY;
-      }
+      if (isMinimum && localPeak >= 4 && rowInk[y] <= Math.max(2, Math.floor(localPeak * 0.14))) candidates.push(y);
     }
-    const last = peaks[peaks.length - 1];
-    out.push({ startY: bandStart, height: last.startY + last.height - bandStart });
-    return out.length > 1 ? out.filter(b => b.height >= minLineH) : [];
+    if (!candidates.length) return [];
+
+    // Collapse each contiguous valley run to its lowest row, then use that row
+    // as the cut so valley ink itself is excluded from both resulting bands.
+    const cuts: number[] = [];
+    for (let i = 0; i < candidates.length;) {
+      let end = i + 1;
+      while (end < candidates.length && candidates[end] === candidates[end - 1] + 1) end++;
+      let best = candidates[i];
+      for (let j = i + 1; j < end; j++) if (rowInk[candidates[j]] < rowInk[best]) best = candidates[j];
+      cuts.push(best);
+      i = end;
+    }
+    const bands: Band[] = [];
+    let bandStart = firstActive;
+    for (const cut of cuts) {
+      const height = cut - bandStart;
+      if (height >= minLineH && Math.max(...rowInk.slice(bandStart, cut)) >= 4) bands.push({ startY: bandStart, height });
+      bandStart = cut + 1;
+    }
+    const height = lastActive + 1 - bandStart;
+    if (height >= minLineH && Math.max(...rowInk.slice(bandStart, lastActive + 1)) >= 4) bands.push({ startY: bandStart, height });
+    return bands.length > 1 ? bands : [];
   }
 
   static splitTiltedLines(

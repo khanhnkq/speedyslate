@@ -1,6 +1,7 @@
 import { BoundingBox } from '../shared/types';
 import { ImageUtils } from './image-utils';
 import { TiltedLineSplitter } from './tilted-line-splitter';
+import { PolygonDeskew, Quad4 } from './polygon-deskew';
 
 /**
  * Splits a multi-line text region into per-line boxes using horizontal
@@ -276,6 +277,20 @@ export class LineSegmenter {
               canvasH
             );
             clamped.kind = box.kind;
+            if (PolygonDeskew.shouldWarp(box.angleDeg)) {
+              const rad = (box.angleDeg! * Math.PI) / 180;
+              const cx = clamped.x + clamped.width / 2;
+              const cy = clamped.y + clamped.height / 2;
+              const hw = clamped.width / 2, hh = clamped.height / 2;
+              const corners: Quad4 = [
+                [-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]
+              ].map(([u, v]) => [
+                Math.max(0, Math.min(canvasW - 1, cx + u * Math.cos(rad) - v * Math.sin(rad))),
+                Math.max(0, Math.min(canvasH - 1, cy + u * Math.sin(rad) + v * Math.cos(rad)))
+              ]) as Quad4;
+              clamped.angleDeg = box.angleDeg;
+              clamped.quad = corners;
+            }
             return clamped;
           });
       });

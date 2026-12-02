@@ -11,7 +11,9 @@ export class TiltedLineSplitter {
     const active = rowInk.slice(0, n);
     const max = Math.max(...active);
     if (max < 4) return [];
-    const threshold = Math.max(2, Math.floor(max * 0.14));
+    // Use a low floor to discover candidate peaks; each valley is then tested
+    // against the smaller neighboring peak, so a long line cannot hide a short one.
+    const threshold = 2;
     const peaks: Band[] = [];
     let start = -1;
     for (let y = 0; y <= n; y++) {
@@ -23,13 +25,18 @@ export class TiltedLineSplitter {
       }
     }
     if (peaks.length < 2) return [];
-    // Join peaks separated only by a narrow valley, then divide at valley center.
+    // Confirm each gap against its own neighboring peak heights.
     const out: Band[] = [];
     let bandStart = peaks[0].startY;
     for (let i = 1; i < peaks.length; i++) {
       const prevEnd = peaks[i - 1].startY + peaks[i - 1].height;
       const gap = peaks[i].startY - prevEnd;
-      if (gap < 0 || gap > Math.max(2, Math.floor(minLineH * 0.7))) {
+      const leftPeak = Math.max(...active.slice(peaks[i - 1].startY, prevEnd));
+      const rightPeak = Math.max(...active.slice(peaks[i].startY, peaks[i].startY + peaks[i].height));
+      const localPeak = Math.min(leftPeak, rightPeak);
+      const valleyThreshold = Math.max(2, Math.floor(localPeak * 0.14));
+      const valley = gap >= 0 && Array.from(active.slice(prevEnd, peaks[i].startY)).some(v => v <= valleyThreshold);
+      if (gap >= 0 && gap <= minLineH * 2 && valley) {
         out.push({ startY: bandStart, height: prevEnd - bandStart });
         bandStart = peaks[i].startY;
       } else {
@@ -59,27 +66,35 @@ export class TiltedLineSplitter {
     if (points.length < 20) return null;
     const angles = [-14,-12,-10,-8,-6,-4,0,4,6,8,10,12,14];
     let best: { angle: number; bands: Band[]; score: number; bounds: { u0:number;u1:number;v0:number;v1:number }[] } | null = null;
-    let zeroEnergy = 0;
+    let scoreAtZero = 0;
     for (const angle of angles) {
       const rad = angle * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad);
       const vals = points.map(p => ({ p, v: (p.x-cx)*(-sin)+(p.y-cy)*cos }));
       const lo = Math.floor(Math.min(...vals.map(v=>v.v))), hi = Math.ceil(Math.max(...vals.map(v=>v.v)));
       const ink = new Int32Array(hi-lo+1);
       for (const q of vals) ink[Math.round(q.v)-lo]++;
+      let firstActive = ink.findIndex(count => count > 0);
+      let lastActive = ink.length - 1;
+      while (lastActive >= 0 && ink[lastActive] === 0) lastActive--;
+      const activeSpan = Math.max(1, lastActive - firstActive + 1);
+      const zeroAndValleyBins = ink.slice(firstActive, lastActive + 1).reduce((sum, count) => sum + (count <= 2 ? 1 : 0), 0);
       const bands = this.findValleySplitRows(ink, ink.length, 10);
+      const scoreMultiplier = Math.min(2.2, 1 + 0.25 * Math.max(0, bands.length - 1));
+      const score = (zeroAndValleyBins / activeSpan) * scoreMultiplier;
+      if (angle === 0) scoreAtZero = score;
       if (bands.length < 2) continue;
-      const bounds = bands.map(b => {
+      const maxBandInk = Math.max(...bands.map(b => ink.slice(b.startY, b.startY + b.height).reduce((a,c)=>a+c,0)));
+      const substantial = bands.filter(b => b.height >= 10 && ink.slice(b.startY,b.startY+b.height).reduce((a,c)=>a+c,0) >= maxBandInk * 0.12);
+      if (substantial.length < 2) continue;
+      const bounds = substantial.map(b => {
         const inBand = vals.filter(q => Math.round(q.v)-lo >= b.startY && Math.round(q.v)-lo < b.startY+b.height);
         const us = inBand.map(q => (q.p.x-cx)*cos+(q.p.y-cy)*sin);
         const vs = inBand.map(q => (q.p.x-cx)*(-sin)+(q.p.y-cy)*cos);
         return {u0:Math.min(...us)-3,u1:Math.max(...us)+3,v0:Math.min(...vs)-2,v1:Math.max(...vs)+2};
       });
-      const energy = ink.reduce((sum, count) => sum + count * count, 0) / points.length;
-      if (angle === 0) zeroEnergy = energy;
-      const score = bands.length * 1000 + energy;
-      if (!best || score > best.score) best = { angle, bands, score, bounds };
+      if (!best || score > best.score) best = { angle, bands: substantial, score, bounds };
     }
-    if (!best || best.angle === 0 || best.score - best.bands.length * 1000 <= zeroEnergy * 1.015) return null;
+    if (!best || best.angle === 0 || best.bands.length < 2 || best.score <= scoreAtZero * 1.15) return null;
     const rad = best.angle * Math.PI/180, sin = Math.sin(rad), cos = Math.cos(rad);
     return best.bounds.map(b => {
       const corners: [number,number][] = [[b.u0,b.v0],[b.u1,b.v0],[b.u1,b.v1],[b.u0,b.v1]].map(([u,v]) => [

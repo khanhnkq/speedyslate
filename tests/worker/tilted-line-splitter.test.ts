@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { TiltedLineSplitter } from '../../src/worker/tilted-line-splitter';
 import { PaddleDetEngine } from '../../src/worker/paddle-det';
 import { BoundingBox } from '../../src/shared/types';
+import { PolygonDeskew } from '../../src/worker/polygon-deskew';
+import { LineSegmenter } from '../../src/worker/line-segmenter';
 
 function makeBlock(lines: number, angle: number, darkText = true) {
   const width = 190, height = lines * 22 + 20;
@@ -48,6 +50,13 @@ describe('TiltedLineSplitter', () => {
     for (let y=20;y<36;y++) rows[y]=19;
     expect(TiltedLineSplitter.findValleySplitRows(rows,40)).toHaveLength(2);
   });
+  it('splits unequal-density lines around a one-pixel bridge', () => {
+    const rows = new Int32Array(52);
+    for (let y = 2; y < 21; y++) rows[y] = 180;
+    rows[21] = 1;
+    for (let y = 22; y < 37; y++) rows[y] = 30;
+    expect(TiltedLineSplitter.findValleySplitRows(rows, rows.length)).toHaveLength(2);
+  });
   it('splits inverted white text tilted +6°', () => {
     const img = makeBlock(2, 6, false);
     expect(TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, false, img.width, img.height)).toHaveLength(2);
@@ -58,6 +67,40 @@ describe('TiltedLineSplitter', () => {
     expect(TiltedLineSplitter.findValleySplitRows(rows,44)).toEqual([]);
     const img = makeBlock(1,0);
     expect(TiltedLineSplitter.splitTiltedLines(img,whole(img),100,true,img.width,img.height)).toBeNull();
+  });
+  it('does not promote fragmented noisy projections into micro-bands', () => {
+    const img = makeBlock(1, 14);
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+      if ((x * 13 + y * 7) % 31 === 0) img.data[(y * img.width + x) * 4] = 20;
+    }
+    const result = TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, true, img.width, img.height);
+    expect(result === null || result.length < 2).toBe(true);
+  });
+  it('keeps split quads right-side-up with a nonzero crop origin', () => {
+    const img = makeBlock(2, 8);
+    const origin = { x: 120, y: 340 };
+    const lines = TiltedLineSplitter.splitTiltedLines(img, { ...whole(img), ...origin }, 100, true, 400, 700)!;
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const localQuad = line.quad!.map(([x, y]) => [x - origin.x, y - origin.y]) as [number,number][];
+      const warped = PolygonDeskew.warpQuadToHorizontal(img, localQuad as any)!;
+      const darkRows = Array.from({ length: warped.height }, (_, y) => {
+        let count = 0;
+        for (let x = 0; x < warped.width; x++) if (warped.data[(y * warped.width + x) * 4] < 100) count++;
+        return count;
+      });
+      expect(darkRows.filter(n => n > 0).length).toBeGreaterThan(4);
+    }
+  });
+  it('preserves input angle and emits quads on standard multi-band segmentation', () => {
+    const width = 120, height = 70;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) data.set([255,255,255,255], i * 4);
+    for (const top of [8, 40]) for (let y = top; y < top + 14; y++) for (let x = 20; x < 100; x++) data.set([10,10,10,255], (y * width + x) * 4);
+    const ctx = { getImageData: () => ({ data }) } as any;
+    const boxes = LineSegmenter.segmentLines(ctx, { x: 0, y: 0, width, height, confidence: 0.9, angleDeg: -6 }, width, height);
+    expect(boxes.length).toBeGreaterThanOrEqual(2);
+    for (const box of boxes) { expect(box.angleDeg).toBe(-6); expect(box.quad).toHaveLength(4); }
   });
   it('merges narrow tokens with compatible tilt and rejects incompatible tilt', () => {
     const base = { y:20,height:26,confidence:0.9,kind:'dialogue' as const };
@@ -71,5 +114,14 @@ describe('TiltedLineSplitter', () => {
       {...base,x:10,width:40,angleDeg:-8}, {...base,x:55,width:60,angleDeg:8}
     ],300);
     expect(rejected).toHaveLength(2);
+  });
+  it('lets a tiny horizontal token inherit its tilted neighbor angle', () => {
+    const base = { y: 20, height: 26, confidence: 0.9, kind: 'dialogue' as const };
+    const merged = PaddleDetEngine.mergeHorizontalBoxes([
+      { ...base, x: 10, width: 14, angleDeg: 0 }, { ...base, x: 30, width: 80, angleDeg: -6 }
+    ], 300);
+    expect(merged).toHaveLength(1);
+    expect(Math.abs(merged[0].angleDeg!)).toBeGreaterThanOrEqual(5);
+    expect(merged[0].quad).toHaveLength(4);
   });
 });

@@ -202,23 +202,26 @@ export class PaddleDetEngine implements ITextDetector {
               const newTop = Math.min(topA, topB);
               const newBot = Math.max(botA, botB);
 
-              const avgAngle = (angleA + angleB) / 2;
-              const hasTilt = Math.abs(avgAngle) >= 5;
+              const ignoreA = Math.abs(angleA) < 5 && cur.width <= maxH * 1.1 && Math.abs(angleB) >= 5;
+              const ignoreB = Math.abs(angleB) < 5 && other.width <= maxH * 1.1 && Math.abs(angleA) >= 5;
+              const avgAngle = ignoreA ? angleB : ignoreB ? angleA :
+                (angleA * cur.width + angleB * other.width) / Math.max(1, cur.width + other.width);
+              const hasTilt = PolygonDeskew.shouldWarp(avgAngle);
               const rad = avgAngle * Math.PI / 180;
               const cx = newLeft + mergedW / 2, cy = (newTop + newBot) / 2;
-              const hw = mergedW / 2, hh = (newBot - newTop) / 2;
-              const quad: Quad4 = [
-                [cx - hw * Math.cos(rad) + hh * Math.sin(rad), cy - hw * Math.sin(rad) - hh * Math.cos(rad)],
-                [cx + hw * Math.cos(rad) + hh * Math.sin(rad), cy + hw * Math.sin(rad) - hh * Math.cos(rad)],
-                [cx + hw * Math.cos(rad) - hh * Math.sin(rad), cy + hw * Math.sin(rad) + hh * Math.cos(rad)],
-                [cx - hw * Math.cos(rad) - hh * Math.sin(rad), cy - hw * Math.sin(rad) + hh * Math.cos(rad)]
-              ];
+              const mergedH = newBot - newTop;
+              const hw = (Math.abs(Math.cos(rad)) * mergedW + Math.abs(Math.sin(rad)) * mergedH) / 2;
+              const hh = (Math.abs(Math.sin(rad)) * mergedW + Math.abs(Math.cos(rad)) * mergedH) / 2;
+              const quad: Quad4 = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([u,v]) => [
+                Math.max(0, Math.min(maxWidthLimit - 1, cx + u * Math.cos(rad) - v * Math.sin(rad))),
+                Math.max(0, cy + u * Math.sin(rad) + v * Math.cos(rad))
+              ]) as Quad4;
 
               cur = {
                 x: newLeft,
                 y: newTop,
                 width: mergedW,
-                height: newBot - newTop,
+                height: mergedH,
                 confidence: Math.max(cur.confidence || 0, other.confidence || 0),
                 kind: cur.kind ?? other.kind,
                 ...(hasTilt ? { angleDeg: avgAngle, quad } : {})

@@ -171,43 +171,62 @@ export function computeCurvedBorderShield(
   for (let ci = 0; ci < components.length; ci++) {
     const c = components[ci];
     const spanX = c.maxX - c.minX + 1, spanY = c.maxY - c.minY + 1;
-    const narrowThroughCandidate =
-      (c.touchTop && c.touchBot && spanX <= 14 && c.maxX < innerRect.x1 - 4 && c.minX > innerRect.x0 + 4) ||
-      (c.touchLeft && c.touchRight && spanY <= 14 && c.maxY < innerRect.y1 - 4 && c.minY > innerRect.y0 + 4);
-    const isSideWall = !narrowThroughCandidate && ((c.minY <= gapTopY && c.maxY >= gapBotY) || ((c.touchLeft || c.touchRight) && spanY >= Math.max(10, rectH * 0.45)));
+    const crossesInterior = c.maxX >= innerRect.x0 && c.minX < innerRect.x1 && c.maxY >= innerRect.y0 && c.minY < innerRect.y1;
+    const verticalThrough = c.touchTop && c.touchBot;
+    const horizontalThrough = c.touchLeft && c.touchRight;
+    const throughSections = (vertical: boolean, band: 'entry' | 'exit'): number[] => {
+      const counts: number[] = [];
+      for (const idx of c.pixels) {
+        const px = idx % w, py = (idx / w) | 0;
+        const inBand = vertical
+          ? (band === 'entry' ? py < innerRect.y0 : py >= innerRect.y1)
+          : (band === 'entry' ? px < innerRect.x0 : px >= innerRect.x1);
+        if (!inBand) continue;
+        const axis = vertical ? py : px;
+        counts[axis] = (counts[axis] || 0) + 1;
+      }
+      return counts.filter(v => v > 0);
+    };
+    const entryPositions: number[] = [], exitPositions: number[] = [];
+    for (const idx of c.pixels) {
+      const px = idx % w, py = (idx / w) | 0;
+      if (verticalThrough) {
+        if (py < innerRect.y0) entryPositions.push(px);
+        if (py >= innerRect.y1) exitPositions.push(px);
+      } else if (horizontalThrough) {
+        if (px < innerRect.x0) entryPositions.push(py);
+        if (px >= innerRect.x1) exitPositions.push(py);
+      }
+    }
+    const verticalBands = verticalThrough ? [throughSections(true, 'entry'), throughSections(true, 'exit')] : [];
+    const horizontalBands = horizontalThrough ? [throughSections(false, 'entry'), throughSections(false, 'exit')] : [];
+    const bandThicknessOkay = (bands: number[][]) => bands.length === 2 && bands.every(b => {
+      if (!b.length) return false;
+      const m = medianSorted(b);
+      return m >= 2 && m <= 14;
+    });
+    const entryMean = entryPositions.length ? entryPositions.reduce((a, b) => a + b, 0) / entryPositions.length : 0;
+    const exitMean = exitPositions.length ? exitPositions.reduce((a, b) => a + b, 0) / exitPositions.length : 0;
+    const throughVertical = verticalThrough && crossesInterior && bandThicknessOkay(verticalBands) && entryPositions.length > 0 && exitPositions.length > 0 &&
+      Math.abs(entryMean - exitMean) <= h * 0.75 && entryMean >= innerRect.x0 - 2 && entryMean <= innerRect.x1 + 2;
+    const throughHorizontal = horizontalThrough && crossesInterior && bandThicknessOkay(horizontalBands) && entryPositions.length > 0 && exitPositions.length > 0 &&
+      Math.abs(entryMean - exitMean) <= w * 0.75 && entryMean >= innerRect.y0 - 2 && entryMean <= innerRect.y1 + 2;
+    const isThroughStroke = throughVertical || throughHorizontal;
+    const isSideWall = !isThroughStroke && ((c.minY <= gapTopY && c.maxY >= gapBotY) || ((c.touchLeft || c.touchRight) && spanY >= Math.max(10, rectH * 0.45)));
     const isCornerBridge = spanX >= 8 && spanY >= 8 && ((c.touchTop && (c.touchLeft || c.touchRight) && c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.touchBot && (c.touchLeft || c.touchRight) && c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1));
     const isArchWall = (c.touchLeft && c.touchRight) || ((c.touchTop || c.touchBot) && spanX >= Math.max(24, w * 0.48) && ((c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1)));
-    if (!isSideWall && !isCornerBridge && !isArchWall && ((c.touchTop && c.touchBot) || (c.touchLeft && c.touchRight))) {
-      const vertical = c.touchTop && c.touchBot;
-      const sections: number[] = [];
-      let entry = 0, exit = 0, entryPos = 0, exitPos = 0;
-      for (let k = 0; k < c.pixels.length; k++) {
-        const idx = c.pixels[k], px = idx % w, py = (idx / w) | 0;
-        const outside = vertical ? py < innerRect.y0 || py >= innerRect.y1 : px < innerRect.x0 || px >= innerRect.x1;
-        if (!outside) continue;
-        if (vertical) sections[py] = (sections[py] || 0) + 1;
-        else sections[px] = (sections[px] || 0) + 1;
-        if (vertical && py < innerRect.y0) { entry++; entryPos += px; }
-        if (vertical && py >= innerRect.y1) { exit++; exitPos += px; }
-        if (!vertical && px < innerRect.x0) { entry++; entryPos += py; }
-        if (!vertical && px >= innerRect.x1) { exit++; exitPos += py; }
-      }
-      const widths = sections.filter(v => v > 0).sort((a, b) => a - b);
-      const thickness = widths.length ? widths[widths.length >> 1] : 0;
-      const aligned = entry > 0 && exit > 0 && Math.abs(entryPos / entry - exitPos / exit) <= (vertical ? h : w) * 0.75;
-      if (thickness >= 2 && thickness <= 14 && aligned) {
-        for (const idx of c.pixels) {
-          const px = idx % w, py = (idx / w) | 0;
-          if (px < innerRect.x0 || px >= innerRect.x1 || py < innerRect.y0 || py >= innerRect.y1) { shield[idx] = 1; continue; }
-          let halo = false;
-          for (let dy = -2; dy <= 2 && !halo; dy++) for (let dx = -2; dx <= 2; dx++) {
-            const nx = px + dx, ny = py + dy;
-            if (nx >= 0 && nx < w && ny >= 0 && ny < h && lumas[ny * w + nx] >= localBg + 22) { halo = true; break; }
-          }
-          if (!halo && tm[idx] <= 0.35) shield[idx] = 1;
+    if (isThroughStroke) {
+      for (const idx of c.pixels) {
+        const px = idx % w, py = (idx / w) | 0;
+        if (px < innerRect.x0 || px >= innerRect.x1 || py < innerRect.y0 || py >= innerRect.y1) { shield[idx] = 1; continue; }
+        let halo = false;
+        for (let dy = -2; dy <= 2 && !halo; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const nx = px + dx, ny = py + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && lumas[ny * w + nx] >= localBg + 22) { halo = true; break; }
         }
-        continue;
+        if (!halo && tm[idx] <= 0.7) shield[idx] = 1;
       }
+      continue;
     }
     if (!isSideWall && !isCornerBridge && !isArchWall) continue;
 

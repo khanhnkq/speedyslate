@@ -71,7 +71,7 @@ export function refineFuchidoriMask(
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
       const j = ny * w + nx;
-      if (seen[j] || borderShield[j] || !inside[j] || lumas[j] < Math.max(localBg + 16, 198)) continue;
+      if (seen[j] || borderShield[j] || !inside[j] || lumas[j] < Math.max(localBg + 18, 200)) continue;
       if (dist[i] + 1 > maxR) continue;
       seen[j] = 1; dist[j] = dist[i] + 1; out[j] = 1; q[tail++] = j;
     }

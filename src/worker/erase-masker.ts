@@ -168,12 +168,19 @@ export class EraseMasker {
     }
 
     if (localQuad && localQuad.length === 4) {
-      const cx = localQuad.reduce((s, p) => s + p[0], 0) / 4;
-      const cy = localQuad.reduce((s, p) => s + p[1], 0) / 4;
-      const expandedQuad = localQuad.map(([qx, qy]) => {
-        const dx = qx - cx, dy = qy - cy, len = Math.hypot(dx, dy) || 1;
-        return [qx + dx / len * 4, qy + dy / len * 4] as [number, number];
-      });
+      const unit = (a: [number, number], b: [number, number], fallback: [number, number]): [number, number] => {
+        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+        return len > 1e-6 ? [dx / len, dy / len] : fallback;
+      };
+      const u = unit(localQuad[0], localQuad[1], [1, 0]);
+      const v = unit(localQuad[0], localQuad[3], [0, 1]);
+      const offsets: [number, number][] = [
+        [-u[0] - v[0], -u[1] - v[1]],
+        [u[0] - v[0], u[1] - v[1]],
+        [u[0] + v[0], u[1] + v[1]],
+        [-u[0] + v[0], -u[1] + v[1]]
+      ];
+      const expandedQuad = localQuad.map(([qx, qy], i) => [qx + offsets[i][0] * 4, qy + offsets[i][1] * 4] as [number, number]);
       for (let i = 0; i < total; i++) {
         if (inside[i] && !PolygonDeskew.pointInQuad(i % w, (i / w) | 0, expandedQuad)) inside[i] = 0;
       }

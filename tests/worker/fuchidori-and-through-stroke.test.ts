@@ -61,4 +61,49 @@ describe('strict ring and fuchidori masks', () => {
     expect(result.rowWallLeft[24]).toBe(-1);
     expect(result.rowWallRight[24]).toBe(w);
   });
+
+  it('erases text and halo while preserving a railing crossing a grey wall, including near the inner edge', () => {
+    const w = 76, h = 64, { data, lumas } = flatImage(w, h, 205);
+    const put = (x: number, y: number, value: number) => {
+      const i = y * w + x; lumas[i] = value; data.set([value, value, value, 255], i * 4);
+    };
+    for (let y = 0; y < h; y++) for (let x = 21; x < 25; x++) put(x, y, 35);
+    // A compact dark glyph with a white fuchidori outline, welded across the railing.
+    for (let y = 26; y <= 38; y++) for (let x = 23; x <= 39; x++) {
+      const d = Math.min(Math.hypot(x - 29, y - 32), Math.hypot(x - 36, y - 32));
+      if (d <= 1.5 || (y >= 31 && y <= 33 && x >= 28 && x <= 37)) put(x, y, 30);
+      else if (d <= 3.5 || (y >= 29 && y <= 35 && x >= 26 && x <= 39)) put(x, y, 255);
+    }
+    for (let y = 25; y <= 42; y++) for (let x = 17; x <= 19; x++) put(x, y, 155);
+    for (let y = 29; y <= 35; y++) for (let x = 57; x < 63; x++) put(x, y, (x + y) % 2 ? 145 : 245);
+    for (let y = 20; y <= 45; y++) for (let x = 40; x <= 57; x++) put(x, y, (x + y) % 2 ? 188 : 222);
+    for (let y = 14; y < 18; y++) for (let x = 28; x < 50; x++) put(x, y, (x + y) % 2 ? 170 : 235);
+    const patch = EraseMasker.buildPatch({ data, width: w, height: h } as ImageData, 0, 0, undefined, undefined, undefined, undefined, { x0: 20, y0: 18, x1: 58, y1: 46 });
+    expect(patch).not.toBeNull();
+    expect(patch!.dbg?.path).not.toBe('flat');
+    expect(typeof patch!.dbg?.ringOutlierRatio).toBe('number');
+    expect(Number.isFinite(patch!.dbg!.ringOutlierRatio!)).toBe(true);
+    for (let y = 8; y < 20; y++) for (let x = 21; x < 25; x++) expect(patch!.pixels[(y * w + x) * 4 + 3]).toBe(0);
+    expect(patch!.pixels[(32 * w + 29) * 4 + 3]).toBe(255);
+  });
+
+  it('erases a glyph welded to an oval bubble rim while preserving the curved rim', () => {
+    const w = 96, h = 80, { data, lumas } = flatImage(w, h, 205);
+    const put = (x: number, y: number, value: number) => {
+      const i = y * w + x; lumas[i] = value; data.set([value, value, value, 255], i * 4);
+    };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const d = Math.hypot((x - 48) / 47, (y - 40) / 39);
+      if (d < 0.91) put(x, y, 255);
+      else if (d <= 0.98) put(x, y, 20);
+    }
+    // Right side of a glyph directly joins the oval's inner edge.
+    for (let y = 29; y <= 43; y++) for (let x = 82; x <= 92; x++) {
+      if ((x >= 86 && x <= 88) || (y >= 35 && y <= 37 && x >= 83 && x <= 91)) put(x, y, 25);
+    }
+    const patch = EraseMasker.buildPatch({ data, width: w, height: h } as ImageData, 0, 0, '#ffffff', undefined, undefined, undefined, { x0: 20, y0: 19, x1: 94, y1: 59 });
+    expect(patch).not.toBeNull();
+    expect(patch!.pixels[(36 * w + 93) * 4 + 3]).toBe(0);
+    expect(patch!.pixels[(36 * w + 87) * 4 + 3]).toBe(255);
+  });
 });

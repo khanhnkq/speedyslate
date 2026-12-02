@@ -89,10 +89,10 @@ export class BubbleFiller {
 
     // A validated chamber anchors the flood inside its box, regardless of a severed tail at the crop edge.
     const hasChamber = !!chamberBox;
-    const chX0 = chamberBox ? Math.max(0, Math.floor(chamberBox.x - pageX) - 2) : 0;
-    const chY0 = chamberBox ? Math.max(0, Math.floor(chamberBox.y - pageY) - 2) : 0;
-    const chX1 = chamberBox ? Math.min(w - 1, Math.ceil(chamberBox.x + chamberBox.width - pageX) + 1) : w - 1;
-    const chY1 = chamberBox ? Math.min(h - 1, Math.ceil(chamberBox.y + chamberBox.height - pageY) + 1) : h - 1;
+    const chX0 = chamberBox ? Math.max(0, Math.floor(chamberBox.x - pageX) - 4) : 0;
+    const chY0 = chamberBox ? Math.max(0, Math.floor(chamberBox.y - pageY) - 4) : 0;
+    const chX1 = chamberBox ? Math.min(w - 1, Math.ceil(chamberBox.x + chamberBox.width - pageX) + 3) : w - 1;
+    const chY1 = chamberBox ? Math.min(h - 1, Math.ceil(chamberBox.y + chamberBox.height - pageY) + 3) : h - 1;
     const interior = new Uint8Array(total);
     const queue = new Int32Array(total);
     let qh = 0, qt = 0;
@@ -119,12 +119,20 @@ export class BubbleFiller {
       if (yy < chY1 && !barrier[i + w] && !interior[i + w]) addSeed(i + w);
     }
     const interiorArea = qt;
-    if (interiorArea < total * 0.08 || (!hasChamber && touchesCropEdge > 2)) return null;
+    if (!hasChamber && (interiorArea < total * 0.08 || touchesCropEdge > 2)) return null;
+    let chamberPerimeter = 0;
     if (hasChamber) {
-      let perimeter = 0, open = 0;
-      for (let x = chX0; x <= chX1; x++) for (const y of [chY0, chY1]) { perimeter++; if (!barrier[y * w + x] && interior[y * w + x]) open++; }
-      for (let y = chY0 + 1; y < chY1; y++) for (const x of [chX0, chX1]) { perimeter++; if (!barrier[y * w + x] && interior[y * w + x]) open++; }
-      if (perimeter && open > perimeter * 0.30 && interiorArea < total * 0.06) return null;
+      chamberPerimeter = Math.max(1, 2 * ((chX1 - chX0 + 1) + (chY1 - chY0 + 1)));
+      let chamberOpenEdgeHits = 0;
+      for (let x = chX0; x <= chX1; x++) {
+        if (interior[chY0 * w + x]) chamberOpenEdgeHits++;
+        if (chY1 !== chY0 && interior[chY1 * w + x]) chamberOpenEdgeHits++;
+      }
+      for (let y = chY0 + 1; y < chY1; y++) {
+        if (interior[y * w + chX0]) chamberOpenEdgeHits++;
+        if (chX1 !== chX0 && interior[y * w + chX1]) chamberOpenEdgeHits++;
+      }
+      if (interiorArea < total * 0.06 || chamberOpenEdgeHits > chamberPerimeter * 0.30) return null;
     }
 
     // Expand 1px from barrier-stopped `interior` up to the true non-ink paper edge
@@ -264,17 +272,19 @@ export class BubbleFiller {
       if (ink[i]) paintInk++;
       const xx = i % w;
       const yy = (i / w) | 0;
-      if (
+      const touchesClip = (
         (xx > 0 && !clip[i - 1] && !outside[i - 1]) ||
         (xx < w - 1 && !clip[i + 1] && !outside[i + 1]) ||
         (yy > 0 && !clip[i - w] && !outside[i - w]) ||
         (yy < h - 1 && !clip[i + w] && !outside[i + w])
-      ) {
-        openClipContacts++;
+      );
+      if (touchesClip) {
+        if (!hasChamber || xx === chX0 || xx === chX1 || yy === chY0 || yy === chY1) openClipContacts++;
       }
     }
     // If interior hit the artificial clip wall (>4px), the bubble border had an open gap -> abort!
-    if (paintArea < total * 0.05 || paintInk > paintArea * 0.4 || (!hasChamber && openClipContacts > 4)) return null;
+    if (paintArea < total * 0.05 || paintInk > paintArea * 0.4 ||
+        (!hasChamber && openClipContacts > 4) || (hasChamber && openClipContacts > chamberPerimeter * 0.30)) return null;
 
     const out = new Uint8ClampedArray(total * 4);
     const r = accR / n;

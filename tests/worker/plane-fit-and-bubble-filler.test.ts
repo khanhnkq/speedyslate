@@ -2,20 +2,40 @@ import { describe, expect, it } from 'vitest';
 import { BubbleFiller } from '../../src/worker/bubble-filler';
 import { PlaneFitFill } from '../../src/worker/plane-fit-fill';
 
-function bubble(top: [number, number, number], bottom: [number, number, number], welded = false) {
-  const w = 120, h = 100, data = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4, t = y / (h - 1);
-    const inside = ((x - 60) / 44) ** 2 + ((y - 49) / 34) ** 2 < 1;
-    const rim = ((x - 60) / 46) ** 2 + ((y - 49) / 36) ** 2 >= 1 && ((x - 60) / 44) ** 2 + ((y - 49) / 34) ** 2 < 1.15;
-    const bg = inside ? top.map((v, c) => Math.round(v + (bottom[c] - v) * t)) : [180, 150, 140];
-    data[i] = rim ? 35 : bg[0]; data[i + 1] = rim ? 35 : bg[1]; data[i + 2] = rim ? 35 : bg[2]; data[i + 3] = 255;
-    if (inside && ((x > 48 && x < 53 && y > 44 && y < 57) || (welded && x === 16 && y > 48 && y < 53))) { data[i] = data[i + 1] = data[i + 2] = 0; }
+const W = 120, H = 100;
+const lines = [{ x: 47, y: 42, width: 25, height: 22 }];
+const chamber = { x: 12, y: 10, width: 96, height: 82 };
+
+function bubble(top: [number, number, number], bottom: [number, number, number], options: { darkText?: boolean; welded?: boolean; tail?: boolean } = {}) {
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = (y * W + x) * 4, t = y / (H - 1);
+    const outer = ((x - 60) / 46) ** 2 + ((y - 49) / 36) ** 2;
+    const inner = ((x - 60) / 43) ** 2 + ((y - 49) / 33) ** 2;
+    const inside = inner < 1;
+    const rim = outer < 1 && !inside;
+    const bg = inside ? top.map((v, c) => Math.round(v + (bottom[c] - v) * t)) : [235, 235, 235];
+    let rgb = rim ? (options.darkText ? [12, 12, 14] : [35, 35, 38]) : bg;
+    // A narrow outlined tail continues from the oval to the crop's bottom edge.
+    if (options.tail && x >= 56 && x <= 64 && y >= 81 && y < H && y > 83) {
+      rgb = x === 56 || x === 64 ? [35, 35, 38] : [248, 235, 238];
+    }
+    const text = inside && x >= 49 && x <= 52 && y >= 45 && y <= 56;
+    const welded = options.welded && inside && x >= 23 && x <= 28 && y >= 47 && y <= 51;
+    if (text || welded) rgb = options.darkText ? [245, 245, 245] : [0, 0, 0];
+    data[p] = rgb[0]; data[p + 1] = rgb[1]; data[p + 2] = rgb[2]; data[p + 3] = 255;
+  }
+  return { width: W, height: H, data } as ImageData;
+}
+
+function openPanel() {
+  const w = 80, h = 60, data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+  for (let y = 20; y < 40; y++) for (let x = 20; x < 60; x++) {
+    if ((x + y) % 5 === 0) data[(y * w + x) * 4] = 0;
   }
   return { width: w, height: h, data } as ImageData;
 }
-const lines = [{ x: 47, y: 42, width: 25, height: 22 }];
-const chamber = { x: 16, y: 15, width: 88, height: 68 };
 
 describe('PlaneFitFill and chamber-anchored BubbleFiller', () => {
   it('fits a linear pastel gradient and samples its endpoints', () => {
@@ -30,38 +50,42 @@ describe('PlaneFitFill and chamber-anchored BubbleFiller', () => {
     expect(PlaneFitFill.samplePlaneRgb(plane!, 10, 29)).toEqual([224, 205, 215]);
   });
 
-  it('fills a chamber even when a severed tail reaches the crop edge', () => {
-    const patch = BubbleFiller.buildBubblePatch(bubble([252, 238, 242], [224, 205, 215]), 0, 0, lines, chamber);
+  it('fills a genuine oval with a pointing tail reaching the crop edge', () => {
+    const patch = BubbleFiller.buildBubblePatch(bubble([252, 238, 242], [224, 205, 215], { tail: true }), 0, 0, lines, { x: 14, y: 13, width: 92, height: 85 });
     expect(patch?.dbg.path).toBe('bubble');
     expect(patch?.dbg.coversLineInk).toBe(true);
-    expect(patch?.pixels[(49 * 120 + 50) * 4 + 3]).toBe(255);
-    expect(patch?.pixels[(4 * 120 + 4) * 4 + 3]).toBe(0);
+    expect(patch?.pixels[(49 * W + 50) * 4 + 3]).toBe(255);
+    expect(patch?.pixels[(4 * W + 4) * 4 + 3]).toBe(0);
   });
 
-  it('fills pastel bubbles with the local gradient', () => {
+  it('matches pastel bubble gradient in all channels at top and bottom', () => {
     const patch = BubbleFiller.buildBubblePatch(bubble([252, 238, 242], [224, 205, 215]), 0, 0, lines, chamber)!;
-    const px = (y: number) => [...patch.pixels.slice((y * 120 + 60) * 4, (y * 120 + 60) * 4 + 3)];
-    expect(px(27)[0]).toBeCloseTo(244, 0);
-    expect(px(71)[0]).toBeCloseTo(232, 0);
+    const pixel = (y: number) => [...patch.pixels.slice((y * W + 60) * 4, (y * W + 60) * 4 + 3)];
+    const near = (actual: number[], expected: number[]) => actual.forEach((v, i) => expect(Math.abs(v - expected[i])).toBeLessThanOrEqual(6));
+    near(pixel(27), [244, 229, 235]);
+    near(pixel(71), [232, 214, 222]);
   });
 
-  it('handles dark gradient chambers and leaves outside artwork transparent', () => {
-    const patch = BubbleFiller.buildBubblePatch(bubble([45, 45, 48], [22, 22, 25]), 0, 0, lines, chamber);
+  it('erases white text with dark interior color and leaves bright outer art transparent', () => {
+    const patch = BubbleFiller.buildBubblePatch(bubble([45, 45, 48], [22, 22, 25], { darkText: true }), 0, 0, lines, chamber);
     expect(patch?.dbg.path).toBe('bubble');
-    expect(patch?.pixels[(4 * 120 + 4) * 4 + 3]).toBe(0);
+    const p = (49 * W + 50) * 4;
+    expect(patch?.pixels[p + 3]).toBe(255);
+    expect(patch?.pixels[p]).toBeLessThan(70);
+    expect(patch?.pixels[(4 * W + 4) * 4 + 3]).toBe(0);
   });
 
-  it('rejects open borderless text on a white panel without a chamber', () => {
-    const img = { width: 80, height: 60, data: new Uint8ClampedArray(80 * 60 * 4) } as ImageData;
-    img.data.fill(255);
-    for (let y = 20; y < 40; y++) for (let x = 20; x < 60; x++) if ((x + y) % 5 === 0) img.data[(y * 80 + x) * 4] = 0;
-    expect(BubbleFiller.buildBubblePatch(img, 0, 0, [{ x: 20, y: 20, width: 40, height: 20 }])).toBeNull();
+  it('rejects a borderless white panel both with and without chamber confinement', () => {
+    const img = openPanel();
+    const line = [{ x: 20, y: 20, width: 40, height: 20 }];
+    expect(BubbleFiller.buildBubblePatch(img, 0, 0, line)).toBeNull();
+    expect(BubbleFiller.buildBubblePatch(img, 0, 0, line, { x: 8, y: 8, width: 64, height: 44 })).toBeNull();
   });
 
-  it('erases a welded glyph while preserving the outside rim', () => {
-    const patch = BubbleFiller.buildBubblePatch(bubble([245, 245, 245], [238, 238, 238], true), 0, 0, lines, chamber);
+  it('erases a glyph welded to the inner oval rim while preserving the outer rim', () => {
+    const patch = BubbleFiller.buildBubblePatch(bubble([245, 245, 245], [238, 238, 238], { welded: true }), 0, 0, lines, chamber);
     expect(patch?.dbg.coversLineInk).toBe(true);
-    expect(patch?.pixels[(49 * 120 + 60) * 4 + 3]).toBe(255);
-    expect(patch?.pixels[(4 * 120 + 4) * 4 + 3]).toBe(0);
+    expect(patch?.pixels[(49 * W + 25) * 4 + 3]).toBe(255);
+    expect(patch?.pixels[(49 * W + 16) * 4 + 3]).toBe(0);
   });
 });

@@ -54,6 +54,9 @@ export class BorderlessTextGate {
       return !/^(?:\d|[Ddw])$/i.test(text) || Boolean(item.box.kind === 'dialogue' && /^(?:OH\.?|AH|NO|YES|OK)$/i.test(text));
     }
     if (this.isLowContrastPrintedArt(img, item.box)) return false;
+    if (!/\s/.test(text) && /^[a-z]+$/.test(text) && text.length <= 5 &&
+      (conf < 0.90 || item.box.x <= 16 || item.box.x + item.box.width >= img.width - 16)) return false;
+    if (/^[A-Z][a-z]+[~!?….,]+$/.test(text) && text.length <= 5 && conf >= 0.78) return true;
     if (/^[\w]{1,2}$/u.test(text)) return false;
     if (text.length <= 5 && (conf < 0.78 || /^[a-zA-Z0-9]\s*[-–—]\s*[a-zA-Z0-9]$/.test(text) || (cjkCount && /[A-Za-z]/.test(text) && conf < 0.80))) return false;
     if (cjkCount && cjkCount <= 3 && conf < 0.78) return false;

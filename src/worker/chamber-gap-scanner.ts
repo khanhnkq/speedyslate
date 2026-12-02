@@ -285,7 +285,7 @@ export class ChamberGapScanner {
     }
     thick.sort((a, b) => a - b);
     const medianThickness = thick[thick.length >> 1];
-    return (covered / span >= 0.72 || (left && right)) && medianThickness <= 5 && maxTransitions <= 4;
+    return covered / span >= 0.75 && left && right && medianThickness <= 5 && maxTransitions <= 4;
   }
 
   /**

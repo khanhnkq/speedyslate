@@ -32,6 +32,13 @@ describe('BorderlessTextGate', () => {
     expect(Gate.shouldKeepBorderlessItem(dark, item('ering', 0.95, { x: 0, y: 0, width: 120, height: 50 }), false)).toBe(false);
   });
 
+  it('rejects clipped lowercase fragments while keeping punctuated dialogue', () => {
+    const img = image(180, 60);
+    expect(Gate.shouldKeepBorderlessItem(img, item('ering', 0.77, { x: 8, y: 8, width: 44, height: 20 }), false)).toBe(false);
+    expect(Gate.shouldKeepBorderlessItem(img, item('Bye~', 0.8, { x: 30, y: 8, width: 44, height: 20 }), false)).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(img, item('Sorry, AD...', 0.9, { x: 30, y: 8, width: 100, height: 20 }), false)).toBe(true);
+  });
+
   it('keeps short enclosed dialogue and genuine CJK dialogue', () => {
     for (const t of ['OH.', 'AH', 'NO']) expect(Gate.shouldKeepBorderlessItem(image(), item(t), true)).toBe(true);
     expect(Gate.shouldKeepBorderlessItem(image(), item('なにこれ？', 0.9), false)).toBe(true);

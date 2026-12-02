@@ -9,6 +9,7 @@ import { LineSegmenter } from './line-segmenter';
 import { ChamberGapScanner } from './chamber-gap-scanner';
 import { SfxGate } from './sfx-gate';
 import { BorderlessTextGate } from './borderless-text-gate';
+import { BubbleWallDetector } from './bubble-wall-detector';
 import { attachErasePatches } from './erase-pipeline';
 
 // Configure ONNX Runtime Web for Dedicated Worker environment
@@ -271,9 +272,9 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             }
             const lineBoxes: BoundingBox[] = [];
             for (const b of boxes) {
-              if (b.kind !== 'free' && b.height >= 36 && b.height <= b.width * 2.2) {
+              if (b.height >= (b.kind === 'free' ? 42 : 36) && b.height <= b.width * 2.2) {
                 const parts = LineSegmenter.segmentLines(ctx, b, width, height);
-                for (const p of parts) lineBoxes.push({ ...p, kind: b.kind });
+                for (const p of parts) lineBoxes.push({ ...p, kind: b.kind, quad: b.quad, angleDeg: b.angleDeg });
               } else {
                 lineBoxes.push(b);
               }
@@ -296,12 +297,21 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             // 2. Text Recognition (runs serialized on recSession)
             const tRec = performance.now();
             const rawDialogues = await recEngine.recognizeBoxes(canvas, boxes);
-            const nearbyTexts = (d: DialogueItem) => rawDialogues.filter(o => o !== d && !gapBoxes.some(gb => Math.abs(gb.x - o.box.x) <= 2 && Math.abs(gb.y - o.box.y) <= 2) && Math.abs(o.box.y - d.box.y) <= 160 && Math.max(0, Math.min(o.box.x + o.box.width, d.box.x + d.box.width) - Math.max(o.box.x, d.box.x)) >= -48).map(o => o.originalText);
             const dialogues = rawDialogues.filter((d) => {
               const isFromGap = gapBoxes.some(
                 (gb) => Math.abs(gb.x - d.box.x) <= 2 && Math.abs(gb.y - d.box.y) <= 2
               );
-              if (isFromGap && ((d.originalText.match(/\p{L}/gu) || []).length < 2 || BorderlessTextGate.isScriptMismatch(d.originalText, nearbyTexts(d)))) return false;
+              const sameClusterNonGapTexts = isFromGap ? rawDialogues.filter((o) => {
+                if (o === d || gapBoxes.some(gb => Math.abs(gb.x - o.box.x) <= 2 && Math.abs(gb.y - o.box.y) <= 2)) return false;
+                const overlapX = Math.max(0, Math.min(o.box.x + o.box.width, d.box.x + d.box.width) - Math.max(o.box.x, d.box.x));
+                const verticalGap = Math.max(0, Math.max(o.box.y, d.box.y) - Math.min(o.box.y + o.box.height, d.box.y + d.box.height));
+                return overlapX >= Math.min(o.box.width, d.box.width) * 0.35 &&
+                  verticalGap <= Math.max(o.box.height, d.box.height) * 3.5 &&
+                  !BubbleWallDetector.hasHorizontalWallBetween(fullPageImg, o.box, d.box);
+              }).map(o => o.originalText) : [];
+              if (isFromGap && ((d.originalText.match(/\p{L}/gu) || []).length < 2 ||
+                (sameClusterNonGapTexts.length > 0 && ((d.confidence ?? 0) < 0.92 || d.originalText.trim().length <= 3) &&
+                  BorderlessTextGate.isScriptMismatch(d.originalText, sameClusterNonGapTexts)))) return false;
               if (!translateSfx && SfxGate.isBurstOnomatopoeia(fullPageImg, d)) return false;
               if (!translateSfx) {
                 const inCleanBubble = d.kind !== 'free' && (SfxGate.hasFlatNeutralInterior(fullPageImg, d.box) || SfxGate.isCleanFlatBackground(fullPageImg, d.box));

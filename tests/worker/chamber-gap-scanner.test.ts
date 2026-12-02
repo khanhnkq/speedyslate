@@ -3,6 +3,19 @@ import { ChamberGapScanner } from '../../src/worker/chamber-gap-scanner';
 import { BoundingBox } from '../../src/shared/types';
 
 describe('ChamberGapScanner.recoverMissedLines', () => {
+  it('rejects divider bridges only when a thin stroke covers 75% and touches both ends', () => {
+    const call = (inkColumns: number[]) => {
+      const w = 100, h = 24, lumas = new Uint8Array(w * h).fill(180);
+      for (const x of inkColumns) {
+        const y = 10 + Math.round(2 * Math.sin((x - 10) / 79 * Math.PI));
+        lumas[y * w + x] = 10;
+      }
+      return (ChamberGapScanner as any).isDividerWallBridge(lumas, w, h, 0, 0, 8, 12, 10, 89, 180) as boolean;
+    };
+    expect(call(Array.from({ length: 40 }, (_, i) => i + 10))).toBe(false);
+    expect(call(Array.from({ length: 80 }, (_, i) => i + 10))).toBe(true);
+  });
+
   it('recovers unread text bands above and below detected lines inside the same white speech bubble', () => {
     const w = 120;
     const h = 220;

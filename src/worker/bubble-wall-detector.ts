@@ -56,8 +56,9 @@ export class BubbleWallDetector {
     const limit = horizontal ? img.height - 1 : img.width - 1;
     const g0 = Math.max(0, gapStart);
     const g1 = Math.min(limit, gapEnd);
-    const colHitDark = new Uint8Array(spanLen);
-    let hitCols = 0;
+    const gapLen = g1 - g0 + 1;
+    const strokeMask = new Uint8Array(spanLen * gapLen);
+    let maxSpanCols = 0;
 
     for (let g = g0; g <= g1; g++) {
       let nonPaperCount = 0;
@@ -71,8 +72,7 @@ export class BubbleWallDetector {
         if (Math.abs(luma - paperLuma) > 45) nonPaperCount++;
         const wallStroke = Math.abs(luma - paperLuma) > 55 && (isLightPair ? luma <= 115 : luma >= 150);
         if (luma <= 110) darkStrokeCount++;
-        const ci = s - spanStart;
-        if (wallStroke && !colHitDark[ci]) { colHitDark[ci] = 1; hitCols++; }
+        if (wallStroke) strokeMask[(g - g0) * spanLen + (s - spanStart)] = 1;
         sum += luma;
         sumSq += luma * luma;
       }
@@ -89,7 +89,26 @@ export class BubbleWallDetector {
         return true;
       }
     }
-    return hitCols / spanLen >= 0.75;
+    const visited = new Uint8Array(strokeMask.length);
+    for (let i = 0; i < strokeMask.length; i++) {
+      if (!strokeMask[i] || visited[i]) continue;
+      const queue = [i];
+      visited[i] = 1;
+      let minCol = i % spanLen, maxCol = minCol;
+      for (let qi = 0; qi < queue.length; qi++) {
+        const at = queue[qi], row = Math.floor(at / spanLen), col = at % spanLen;
+        minCol = Math.min(minCol, col); maxCol = Math.max(maxCol, col);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const ny = row + dy, nx = col + dx;
+          if (ny < 0 || ny >= gapLen || nx < 0 || nx >= spanLen) continue;
+          const ni = ny * spanLen + nx;
+          if (strokeMask[ni] && !visited[ni]) { visited[ni] = 1; queue.push(ni); }
+        }
+      }
+      maxSpanCols = Math.max(maxSpanCols, maxCol - minCol + 1);
+    }
+    return maxSpanCols / spanLen >= 0.75;
   }
 
   /** Resolves shared paper luma; returns true for opposite polarities and false for unknown. */

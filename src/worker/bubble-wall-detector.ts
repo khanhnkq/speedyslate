@@ -98,7 +98,7 @@ export class BubbleWallDetector {
       for (let qi = 0; qi < queue.length; qi++) {
         const at = queue[qi], row = Math.floor(at / spanLen), col = at % spanLen;
         minCol = Math.min(minCol, col); maxCol = Math.max(maxCol, col);
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
           const ny = row + dy, nx = col + dx;
           if (ny < 0 || ny >= gapLen || nx < 0 || nx >= spanLen) continue;

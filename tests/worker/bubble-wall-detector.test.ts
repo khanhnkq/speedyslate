@@ -90,6 +90,21 @@ describe('BubbleWallDetector & BubbleAggregator wall separation', () => {
     expect(BubbleWallDetector.hasHorizontalWallBetween(img, top, bottom)).toBe(true);
   });
 
+  it('connects a 1px stepped curve with up to 2px change per column', () => {
+    const img = createBuffer(240, 110, 255);
+    const top = { x: 40, y: 10, width: 160, height: 24 };
+    const bottom = { x: 40, y: 54, width: 160, height: 24 };
+    let yy = 42;
+    for (let x = 40; x < 200; x++) {
+      paintRect(img, x, yy, 1, 1, 10);
+      yy += x % 4 === 0 ? 2 : x % 4 === 2 ? -2 : 0;
+    }
+    expect(BubbleWallDetector.hasHorizontalWallBetween(img, top, bottom)).toBe(true);
+    const scattered = createBuffer(240, 110, 255);
+    for (let x = 40; x < 170; x += 3) paintRect(scattered, x, x % 2 ? 34 : 38, 1, 1, 10);
+    expect(BubbleWallDetector.hasHorizontalWallBetween(scattered, top, bottom)).toBe(false);
+  });
+
   it('keeps a figure-8 pinched double bubble (20px paper neck between 120px lobes) as 2 bubbles', () => {
     const pageImg = createBuffer(400, 300, 255);
     // Dark exterior/outline across the pinched waist band, leaving only a 20px paper neck

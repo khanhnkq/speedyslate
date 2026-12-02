@@ -9,6 +9,7 @@ import {
 } from './erase-mask-utils';
 import { InpaintSolver } from './inpaint-solver';
 import { PolygonDeskew } from './polygon-deskew';
+import { evaluateFlatRing, refineFuchidoriMask } from './fuchidori-mask';
 
 export type { InnerTextRect };
 
@@ -167,8 +168,14 @@ export class EraseMasker {
     }
 
     if (localQuad && localQuad.length === 4) {
+      const cx = localQuad.reduce((s, p) => s + p[0], 0) / 4;
+      const cy = localQuad.reduce((s, p) => s + p[1], 0) / 4;
+      const expandedQuad = localQuad.map(([qx, qy]) => {
+        const dx = qx - cx, dy = qy - cy, len = Math.hypot(dx, dy) || 1;
+        return [qx + dx / len * 4, qy + dy / len * 4] as [number, number];
+      });
       for (let i = 0; i < total; i++) {
-        if (inside[i] && !PolygonDeskew.pointInQuad(i % w, (i / w) | 0, localQuad)) inside[i] = 0;
+        if (inside[i] && !PolygonDeskew.pointInQuad(i % w, (i / w) | 0, expandedQuad)) inside[i] = 0;
       }
     }
 
@@ -191,13 +198,15 @@ export class EraseMasker {
       );
     }
 
-    const mask = filterMask(raw, w, h, total, true) ?? (EraseMasker.hasAny(raw) ? raw : null);
-    if (!mask) return null;
+    const filtered = filterMask(raw, w, h, total, true) ?? (EraseMasker.hasAny(raw) ? raw : null);
+    if (!filtered) return null;
+    const refined = refineFuchidoriMask(filtered, lumas, localBg, isBgLight, inside, borderShield, w, h, boxH);
+    const mask = refined.mask;
 
     // 5. Circular disk dilation (radius 3..5px) swallows 100% of anti-aliased grey
     // fringes AND artist white/black halos (`fuchidori`), blocked by `borderShield`
     const dilRadius = Math.max(3, InpaintSolver.computeDilationRadius(boxH));
-    const dil = EraseMasker.dilateDisk(mask, w, h, dilRadius);
+    const dil = EraseMasker.dilateDisk(mask, w, h, refined.isFuchidori ? Math.min(2, dilRadius) : dilRadius);
     // Clip `dil` strictly inside per-row/per-col wall bounds and outside `borderShield`
     for (let yy = 0; yy < h; yy++) {
       const wl = rowWallLeft[yy], wr = rowWallRight[yy];
@@ -212,48 +221,16 @@ export class EraseMasker {
     // filter out border/neighbor-line ink outliers (`|luma - localBg| <= 35`) so
     // lines near a bubble wall still get spotless uniform paper fill instead of grey Telea streaks!
     const ringOuter = EraseMasker.dilateDisk(dil, w, h, 3);
-    const ringL: number[] = [];
-    const inPaperRing = (i: number): boolean => {
-      const xx = i % w, yy = (i / w) | 0;
-      return Boolean(
-        ringOuter[i] && !dil[i] && !borderShield[i] &&
-        xx > rowWallLeft[yy] && xx < rowWallRight[yy] && yy > colWallTop[xx] && yy < colWallBot[xx]
-      );
-    };
-    for (let i = 0; i < total; i++) {
-      if (inPaperRing(i) && Math.abs(lumas[i] - localBg) <= 38) ringL.push(lumas[i]);
-    }
-    if (ringL.length >= 12) {
-      ringL.sort((a, b) => a - b);
-      const med = ringL[(ringL.length / 2) | 0];
-      let nS = 0, accR = 0, accG = 0, accB = 0, sumL = 0, sumSq = 0;
-      let sqR = 0, sqG = 0, sqB = 0;
-      for (let i = 0; i < total; i++) {
-        if (!inPaperRing(i) || Math.abs(lumas[i] - med) > 22) continue;
-        const p = i * 4;
-        const r = data[p], g = data[p + 1], b = data[p + 2];
-        accR += r; accG += g; accB += b;
-        sqR += r * r; sqG += g * g; sqB += b * b;
-        sumL += lumas[i]; sumSq += lumas[i] * lumas[i];
-        nS++;
-      }
-      if (nS >= 12 && nS >= ringL.length * 0.85) {
-        const mean = sumL / nS;
-        const stddev = Math.sqrt(Math.max(0, sumSq / nS - mean * mean));
-        const stdR = Math.sqrt(Math.max(0, sqR / nS - (accR / nS) ** 2));
-        const stdG = Math.sqrt(Math.max(0, sqG / nS - (accG / nS) ** 2));
-        const stdB = Math.sqrt(Math.max(0, sqB / nS - (accB / nS) ** 2));
-        if (stddev < 11 && Math.max(stdR, stdG, stdB) < 12) {
+    const flatEval = evaluateFlatRing(data, lumas, dil, ringOuter, borderShield, { rowWallLeft, rowWallRight, colWallTop, colWallBot }, w, h);
+    if (flatEval.flat) {
           const out = new Uint8ClampedArray(total * 4);
-          const r = accR / nS, g = accG / nS, b = accB / nS;
+          const { r, g, b, std } = flatEval.flat;
           for (let i = 0; i < total; i++) {
             if (!dil[i]) continue;
             const p = i * 4;
             out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
           }
-          return { x, y, width: w, height: h, pixels: out, dbg: { path: 'flat', std: stddev, guided: guidedActive, tmMax } };
-        }
-      }
+          return { x, y, width: w, height: h, pixels: out, dbg: { path: 'flat', std, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio } };
     }
 
     const inpainted = InpaintSolver.teleaInpaint(data, dil, dil, w, h, 4);
@@ -264,7 +241,7 @@ export class EraseMasker {
       width: w,
       height: h,
       pixels: inpainted,
-      dbg: { path: 'telea', guided: guidedActive, tmMax }
+      dbg: { path: 'telea', guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio }
     };
   }
 

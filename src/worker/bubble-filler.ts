@@ -1,4 +1,5 @@
 import { ErasePatchDbg } from './erase-masker';
+import { PlaneFitFill } from './plane-fit-fill';
 
 /**
  * Dialogue-level bubble interior repaint.
@@ -86,38 +87,45 @@ export class BubbleFiller {
       }
     }
 
-    // Interior flood — seeds are the non-barrier pixels of the centre band.
+    // A validated chamber anchors the flood inside its box, regardless of a severed tail at the crop edge.
+    const hasChamber = !!chamberBox;
+    const chX0 = chamberBox ? Math.max(0, Math.floor(chamberBox.x - pageX) - 2) : 0;
+    const chY0 = chamberBox ? Math.max(0, Math.floor(chamberBox.y - pageY) - 2) : 0;
+    const chX1 = chamberBox ? Math.min(w - 1, Math.ceil(chamberBox.x + chamberBox.width - pageX) + 1) : w - 1;
+    const chY1 = chamberBox ? Math.min(h - 1, Math.ceil(chamberBox.y + chamberBox.height - pageY) + 1) : h - 1;
     const interior = new Uint8Array(total);
     const queue = new Int32Array(total);
-    let qh = 0;
-    let qt = 0;
-    const ix0 = Math.floor(w * 0.3);
-    const ix1 = Math.ceil(w * 0.7);
-    const iy0 = Math.floor(h * 0.3);
-    const iy1 = Math.ceil(h * 0.7);
-    for (let yy = iy0; yy < iy1; yy++) {
-      for (let xx = ix0; xx < ix1; xx++) {
-        const i = yy * w + xx;
-        if (!barrier[i] && !interior[i]) {
-          interior[i] = 1;
-          queue[qt++] = i;
-        }
+    let qh = 0, qt = 0;
+    const ix0 = chamberBox ? Math.max(chX0, Math.floor(chamberBox.x - pageX)) : Math.floor(w * 0.3);
+    const ix1 = chamberBox ? Math.min(chX1 + 1, Math.ceil(chamberBox.x + chamberBox.width - pageX)) : Math.ceil(w * 0.7);
+    const iy0 = chamberBox ? Math.max(chY0, Math.floor(chamberBox.y - pageY)) : Math.floor(h * 0.3);
+    const iy1 = chamberBox ? Math.min(chY1 + 1, Math.ceil(chamberBox.y + chamberBox.height - pageY)) : Math.ceil(h * 0.7);
+    const addSeed = (i: number) => { if (!barrier[i] && !interior[i]) { interior[i] = 1; queue[qt++] = i; } };
+    if (chamberBox && lineBoxes?.length) {
+      for (const lb of lineBoxes) {
+        const x0 = Math.max(ix0, Math.floor(lb.x - pageX)), x1 = Math.min(ix1, Math.ceil(lb.x - pageX + lb.width));
+        const y0 = Math.max(iy0, Math.floor(lb.y - pageY)), y1 = Math.min(iy1, Math.ceil(lb.y - pageY + lb.height));
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) addSeed(yy * w + xx);
       }
     }
+    if (qt === 0) for (let yy = iy0; yy < iy1; yy++) for (let xx = ix0; xx < ix1; xx++) addSeed(yy * w + xx);
     let touchesCropEdge = 0;
     while (qh < qt) {
-      const i = queue[qh++];
-      const xx = i % w;
-      const yy = (i / w) | 0;
+      const i = queue[qh++], xx = i % w, yy = (i / w) | 0;
       if (xx === 0 || xx === w - 1 || yy === 0 || yy === h - 1) touchesCropEdge++;
-      if (xx > 0 && !barrier[i - 1] && !interior[i - 1]) { interior[i - 1] = 1; queue[qt++] = i - 1; }
-      if (xx < w - 1 && !barrier[i + 1] && !interior[i + 1]) { interior[i + 1] = 1; queue[qt++] = i + 1; }
-      if (yy > 0 && !barrier[i - w] && !interior[i - w]) { interior[i - w] = 1; queue[qt++] = i - w; }
-      if (yy < h - 1 && !barrier[i + w] && !interior[i + w]) { interior[i + w] = 1; queue[qt++] = i + w; }
+      if (xx > chX0 && !barrier[i - 1] && !interior[i - 1]) addSeed(i - 1);
+      if (xx < chX1 && !barrier[i + 1] && !interior[i + 1]) addSeed(i + 1);
+      if (yy > chY0 && !barrier[i - w] && !interior[i - w]) addSeed(i - w);
+      if (yy < chY1 && !barrier[i + w] && !interior[i + w]) addSeed(i + w);
     }
     const interiorArea = qt;
-    // Open/broken border guard: a closed bubble never floods out to the crop boundary
-    if (interiorArea < total * 0.08 || touchesCropEdge > 2) return null;
+    if (interiorArea < total * 0.08 || (!hasChamber && touchesCropEdge > 2)) return null;
+    if (hasChamber) {
+      let perimeter = 0, open = 0;
+      for (let x = chX0; x <= chX1; x++) for (const y of [chY0, chY1]) { perimeter++; if (!barrier[y * w + x] && interior[y * w + x]) open++; }
+      for (let y = chY0 + 1; y < chY1; y++) for (const x of [chX0, chX1]) { perimeter++; if (!barrier[y * w + x] && interior[y * w + x]) open++; }
+      if (perimeter && open > perimeter * 0.30 && interiorArea < total * 0.06) return null;
+    }
 
     // Expand 1px from barrier-stopped `interior` up to the true non-ink paper edge
     const baseInterior = interior.slice();
@@ -219,7 +227,11 @@ export class BubbleFiller {
     if (n === 0) return null;
     const mean = sum / n;
     const stddev = Math.sqrt(Math.max(0, sumSq / n - mean * mean));
-    if (stddev > 25) return null;
+    const nonInkInterior = new Uint8Array(total);
+    for (let i = 0; i < total; i++) if (interior[i] && !ink[i]) nonInkInterior[i] = 1;
+    const plane = stddev >= 3 ? PlaneFitFill.fitColorPlane(data, nonInkInterior, w, h) : null;
+    if (stddev > 25 && !plane) return null;
+    if (stddev > 32) return null;
 
     // Paint zone = interior ∪ enclosed holes, then clipped to ~25px around
     // the member text lines: a leak into open art (white clothes, margins)
@@ -235,15 +247,7 @@ export class BubbleFiller {
           clip.fill(1, yy * w + x0, yy * w + x1);
         }
       }
-      if (chamberBox && touchesCropEdge === 0) {
-        const cx0 = Math.max(0, Math.floor(chamberBox.x - pageX));
-        const cy0 = Math.max(0, Math.floor(chamberBox.y - pageY));
-        const cx1 = Math.min(w, Math.ceil(chamberBox.x - pageX + chamberBox.width));
-        const cy1 = Math.min(h, Math.ceil(chamberBox.y - pageY + chamberBox.height));
-        for (let yy = cy0; yy < cy1; yy++) {
-          clip.fill(1, yy * w + cx0, yy * w + cx1);
-        }
-      }
+      if (chamberBox) for (let yy = chY0; yy <= chY1; yy++) clip.fill(1, yy * w + chX0, yy * w + chX1 + 1);
     } else {
       clip.fill(1);
     }
@@ -270,7 +274,7 @@ export class BubbleFiller {
       }
     }
     // If interior hit the artificial clip wall (>4px), the bubble border had an open gap -> abort!
-    if (paintArea < total * 0.05 || paintInk > paintArea * 0.4 || openClipContacts > 4) return null;
+    if (paintArea < total * 0.05 || paintInk > paintArea * 0.4 || (!hasChamber && openClipContacts > 4)) return null;
 
     const out = new Uint8ClampedArray(total * 4);
     const r = accR / n;
@@ -290,9 +294,10 @@ export class BubbleFiller {
         }
       }
       const p = i * 4;
-      out[p] = r;
-      out[p + 1] = g;
-      out[p + 2] = b;
+      const rgb = plane ? PlaneFitFill.samplePlaneRgb(plane, i % w, (i / w) | 0) : [r, g, b];
+      out[p] = rgb[0];
+      out[p + 1] = rgb[1];
+      out[p + 2] = rgb[2];
       out[p + 3] = 255;
     }
     let coversLineInk = true;

@@ -144,6 +144,9 @@ describe('TiltedLineSplitter', () => {
     expect(tr[1]).toBeLessThan(br[1]);
     expect((tl[1] + tr[1]) / 2).toBeLessThan((bl[1] + br[1]) / 2);
     expect((tl[0] + bl[0]) / 2).toBeLessThan((tr[0] + br[0]) / 2);
+    expect(Math.hypot(tr[0] - tl[0], tr[1] - tl[1])).toBeGreaterThan(Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
+    expect(tl[0]).toBeLessThan(br[0]);
+    expect(bl[0]).toBeLessThan(tr[0]);
 
     const width = 140, height = 100;
     const data = new Uint8ClampedArray(width * height * 4);

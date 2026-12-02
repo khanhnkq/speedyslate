@@ -64,6 +64,19 @@ describe('BubbleWallDetector & BubbleAggregator wall separation', () => {
     expect(out.map((b) => b.originalText)).toEqual(['FIRST BUBBLE', 'SECOND BUBBLE']);
   });
 
+  it('detects a curved two-pixel outline across the gap but ignores a clean white gap', () => {
+    const pageImg = createBuffer(400, 160, 255);
+    const top = { x: 80, y: 25, width: 220, height: 30 };
+    const bottom = { x: 80, y: 69, width: 220, height: 30 };
+    for (let x = 80; x < 300; x++) {
+      const y = 59 + Math.round(5 * Math.sin((x - 80) / 219 * Math.PI));
+      paintRect(pageImg, x, y, 1, 2, 10);
+    }
+    expect(BubbleWallDetector.hasHorizontalWallBetween(pageImg, top, bottom)).toBe(true);
+    const clean = createBuffer(400, 160, 255);
+    expect(BubbleWallDetector.hasHorizontalWallBetween(clean, top, bottom)).toBe(false);
+  });
+
   it('keeps a figure-8 pinched double bubble (20px paper neck between 120px lobes) as 2 bubbles', () => {
     const pageImg = createBuffer(400, 300, 255);
     // Dark exterior/outline across the pinched waist band, leaving only a 20px paper neck

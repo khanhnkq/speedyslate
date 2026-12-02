@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { BorderlessTextGate as Gate } from '../../src/worker/borderless-text-gate';
+import { DialogueItem } from '../../src/shared/types';
+
+function image(w = 180, h = 60, fill = 180) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([fill, fill, fill, 255], i);
+  return { data, width: w, height: h };
+}
+function item(text: string, confidence = 0.9, box = { x: 0, y: 0, width: 60, height: 24 }): DialogueItem {
+  return { id: text, originalText: text, confidence, box };
+}
+
+describe('BorderlessTextGate', () => {
+  it('admits outlined dialogue over lined art and retains dialogue text', () => {
+    const img = image();
+    for (let y = 15; y < 40; y++) for (let x = 5; x < 175; x++) {
+      const v = (x % 9 < 3 && y % 5 === 0) ? 15 : (x % 7 < 2 ? 248 : 180);
+      img.data.set([v, v, v, 255], (y * img.width + x) * 4);
+    }
+    const b = { x: 0, y: 14, width: 180, height: 28 };
+    expect(Gate.isPlausibleBorderlessDialogue(img, b)).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(img, item("don't wanna go.", 0.9, b), false)).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(img, item('Sorry, AD...', 0.9, b), false)).toBe(true);
+  });
+
+  it('rejects short borderless noise and low contrast clothing print', () => {
+    const dark = image(120, 50, 35);
+    for (const t of ['o-y', 'EF', '3', '9']) expect(Gate.shouldKeepBorderlessItem(image(), item(t, t === 'o-y' ? 0.52 : t === 'EF' ? 0.67 : t === '3' ? 0.73 : 0.97), false)).toBe(false);
+    expect(Gate.isLowContrastPrintedArt(dark, { x: 0, y: 0, width: 120, height: 50 })).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(dark, item('Wo', 0.95, { x: 0, y: 0, width: 120, height: 50 }), false)).toBe(false);
+    expect(Gate.shouldKeepBorderlessItem(dark, item('ering', 0.95, { x: 0, y: 0, width: 120, height: 50 }), false)).toBe(false);
+  });
+
+  it('keeps short enclosed dialogue and genuine CJK dialogue', () => {
+    for (const t of ['OH.', 'AH', 'NO']) expect(Gate.shouldKeepBorderlessItem(image(), item(t), true)).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(image(), item('なにこれ？', 0.9), false)).toBe(true);
+    expect(Gate.shouldKeepBorderlessItem(image(), item('괜찮아?', 0.9), false)).toBe(true);
+    expect(Gate.isScriptMismatch('一二', ['...OH,', 'MAMOOMAM...?'])).toBe(true);
+    expect(Gate.isScriptMismatch('なにこれ？', [])).toBe(false);
+    expect(Gate.isScriptMismatch('なにこれ？', ['あれは？'])).toBe(false);
+  });
+});

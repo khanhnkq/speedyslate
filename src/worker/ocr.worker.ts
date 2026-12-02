@@ -8,6 +8,7 @@ import { StripSlicer } from './strip-slicer';
 import { LineSegmenter } from './line-segmenter';
 import { ChamberGapScanner } from './chamber-gap-scanner';
 import { SfxGate } from './sfx-gate';
+import { BorderlessTextGate } from './borderless-text-gate';
 import { attachErasePatches } from './erase-pipeline';
 
 // Configure ONNX Runtime Web for Dedicated Worker environment
@@ -239,11 +240,13 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
               ? rawBoxes
               : rawBoxes.filter((b) => {
                   if (b.kind === 'sfx') return false;
-                  if (SfxGate.isTiltedQuad(b, 12)) return false;
+                  if (SfxGate.isTiltedQuad(b, 20)) return false;
                   if (isComicDet && b.kind === 'dialogue') return true;
-                  if (SfxGate.isStylizedVisualSfx(fullPageImg, b)) return false;
-                  if (!isComicDet && !SfxGate.isCleanFlatBackground(fullPageImg, b)) {
-                    if (b.height >= 38 && !SfxGate.hasFlatNeutralInterior(fullPageImg, b)) return false;
+                  const badVisual = SfxGate.isStylizedVisualSfx(fullPageImg, b) ||
+                    (!isComicDet && !SfxGate.isCleanFlatBackground(fullPageImg, b) && b.height >= 38 && !SfxGate.hasFlatNeutralInterior(fullPageImg, b));
+                  if (badVisual) {
+                    if (BorderlessTextGate.isPlausibleBorderlessDialogue(fullPageImg, b)) { b.kind = 'free'; return true; }
+                    return false;
                   }
                   return true;
                 });
@@ -282,7 +285,7 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             if (gapBoxes.length > 0) boxes.push(...gapBoxes);
             if (!translateSfx) {
               const filtered = boxes.filter(
-                (b) => (isComicDet && b.kind === 'dialogue') || !SfxGate.isStylizedVisualSfx(fullPageImg, b)
+                (b) => b.kind === 'free' || (isComicDet && b.kind === 'dialogue') || !SfxGate.isStylizedVisualSfx(fullPageImg, b)
               );
               boxes.length = 0;
               boxes.push(...filtered);
@@ -293,12 +296,17 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             // 2. Text Recognition (runs serialized on recSession)
             const tRec = performance.now();
             const rawDialogues = await recEngine.recognizeBoxes(canvas, boxes);
+            const nearbyTexts = (d: DialogueItem) => rawDialogues.filter(o => o !== d && !gapBoxes.some(gb => Math.abs(gb.x - o.box.x) <= 2 && Math.abs(gb.y - o.box.y) <= 2) && Math.abs(o.box.y - d.box.y) <= 160 && Math.max(0, Math.min(o.box.x + o.box.width, d.box.x + d.box.width) - Math.max(o.box.x, d.box.x)) >= -48).map(o => o.originalText);
             const dialogues = rawDialogues.filter((d) => {
               const isFromGap = gapBoxes.some(
                 (gb) => Math.abs(gb.x - d.box.x) <= 2 && Math.abs(gb.y - d.box.y) <= 2
               );
-              if (isFromGap && (d.originalText.match(/\p{L}/gu) || []).length < 2) return false;
+              if (isFromGap && ((d.originalText.match(/\p{L}/gu) || []).length < 2 || BorderlessTextGate.isScriptMismatch(d.originalText, nearbyTexts(d)))) return false;
               if (!translateSfx && SfxGate.isBurstOnomatopoeia(fullPageImg, d)) return false;
+              if (!translateSfx) {
+                const inCleanBubble = d.kind !== 'free' && (SfxGate.hasFlatNeutralInterior(fullPageImg, d.box) || SfxGate.isCleanFlatBackground(fullPageImg, d.box));
+                if (!BorderlessTextGate.shouldKeepBorderlessItem(fullPageImg, d, inCleanBubble)) return false;
+              }
               return true;
             });
             const recMs = performance.now() - tRec;

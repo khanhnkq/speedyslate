@@ -236,6 +236,7 @@ export class ChamberGapScanner {
       }
     }
     if (inkMaxX - inkMinX < 6 || totalInk < 8) return null;
+    if (this.isDividerWallBridge(lumas, w, h, sx0, sy0, ly0, ly1, ix0, ix1, med)) return null;
     if (this.isStarburstRimBand(lumas, w, h, sx0, sy0, ly0, ly1, ix0, ix1, med)) {
       return null;
     }
@@ -252,6 +253,39 @@ export class ChamberGapScanner {
       confidence: 0.75,
       kind: 'dialogue'
     };
+  }
+
+  private static isDividerWallBridge(
+    lumas: Uint8Array, w: number, h: number, sx0: number, sy0: number,
+    ly0: number, ly1: number, ix0: number, ix1: number, med: number
+  ): boolean {
+    const bandH = ly1 - ly0 + 1, span = ix1 - ix0 + 1;
+    if (bandH > 14 || span < 12) return false;
+    const thick: number[] = [];
+    let covered = 0, left = false, right = false, maxTransitions = 0;
+    for (let x = ix0; x <= ix1; x++) {
+      let count = 0;
+      for (let y = ly0; y <= ly1; y++) {
+        const gy = sy0 + y, gx = sx0 + x;
+        if (gy >= 0 && gy < h && Math.abs(lumas[gy * w + gx] - med) > 60) count++;
+      }
+      if (count) covered++;
+      thick.push(count);
+      if (x <= ix0 + 2 && count) left = true;
+      if (x >= ix1 - 2 && count) right = true;
+    }
+    for (let y = ly0; y <= ly1; y++) {
+      let transitions = 0, last = false;
+      for (let x = ix0; x <= ix1; x++) {
+        const ink = Math.abs(lumas[(sy0 + y) * w + sx0 + x] - med) > 60;
+        if (x > ix0 && ink !== last) transitions++;
+        last = ink;
+      }
+      maxTransitions = Math.max(maxTransitions, transitions);
+    }
+    thick.sort((a, b) => a - b);
+    const medianThickness = thick[thick.length >> 1];
+    return (covered / span >= 0.72 || (left && right)) && medianThickness <= 5 && maxTransitions <= 4;
   }
 
   /**

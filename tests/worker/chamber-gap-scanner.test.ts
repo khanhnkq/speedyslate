@@ -48,4 +48,25 @@ describe('ChamberGapScanner.recoverMissedLines', () => {
     expect(recovered.some((b) => b.y <= 122 && b.y + b.height >= 134)).toBe(true);
     expect(recovered.some((b) => b.y <= 152 && b.y + b.height >= 164)).toBe(true);
   });
+
+  it('does not recover a curved thin figure-8 divider as a text line', () => {
+    const w = 150, h = 210;
+    const data = new Uint8ClampedArray(w * h * 4).fill(180);
+    for (let y = 12; y <= 198; y++) for (let x = 25; x <= 125; x++) {
+      const border = x === 25 || x === 125 || y === 12 || y === 198;
+      const v = border ? 12 : 252;
+      data.set([v, v, v, 255], (y * w + x) * 4);
+    }
+    // Thin, smooth divider crossing the chamber; its arc spans more than 8 rows.
+    for (let x = 29; x <= 121; x++) {
+      const cy = 103 + Math.round(5 * Math.sin((x - 29) / 92 * Math.PI));
+      for (let y = cy; y <= cy + 2; y++) data.set([8, 8, 8, 255], (y * w + x) * 4);
+    }
+    const existing: BoundingBox[] = [
+      { x: 48, y: 45, width: 55, height: 16, kind: 'dialogue' },
+      { x: 42, y: 150, width: 68, height: 16, kind: 'dialogue' }
+    ];
+    const recovered = ChamberGapScanner.recoverMissedLines({ data, width: w, height: h }, existing);
+    expect(recovered.some(b => b.y >= 98 && b.y <= 114)).toBe(false);
+  });
 });

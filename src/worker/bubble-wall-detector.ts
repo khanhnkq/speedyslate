@@ -56,6 +56,8 @@ export class BubbleWallDetector {
     const limit = horizontal ? img.height - 1 : img.width - 1;
     const g0 = Math.max(0, gapStart);
     const g1 = Math.min(limit, gapEnd);
+    const colHitDark = new Uint8Array(spanLen);
+    let hitCols = 0;
 
     for (let g = g0; g <= g1; g++) {
       let nonPaperCount = 0;
@@ -67,7 +69,10 @@ export class BubbleWallDetector {
           ? this.pixelLuma(img.data, img.width, s, g)
           : this.pixelLuma(img.data, img.width, g, s);
         if (Math.abs(luma - paperLuma) > 45) nonPaperCount++;
+        const wallStroke = Math.abs(luma - paperLuma) > 55 && (isLightPair ? luma <= 115 : luma >= 150);
         if (luma <= 110) darkStrokeCount++;
+        const ci = s - spanStart;
+        if (wallStroke && !colHitDark[ci]) { colHitDark[ci] = 1; hitCols++; }
         sum += luma;
         sumSq += luma * luma;
       }
@@ -84,7 +89,7 @@ export class BubbleWallDetector {
         return true;
       }
     }
-    return false;
+    return hitCols / spanLen >= 0.75;
   }
 
   /** Resolves shared paper luma; returns true for opposite polarities and false for unknown. */

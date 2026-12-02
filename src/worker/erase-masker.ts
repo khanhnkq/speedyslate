@@ -13,7 +13,7 @@ import { PolygonDeskew } from './polygon-deskew';
 export type { InnerTextRect };
 
 export interface ErasePatchDbg extends ErasePatch {
-  dbg?: { path: string; risky?: number; std?: number; guided?: boolean; tmMax?: number; coversLineInk?: boolean };
+  dbg?: { path: string; risky?: number; std?: number; guided?: boolean; tmMax?: number; coversLineInk?: boolean; ringOutlierRatio?: number; structureBridges?: number };
 }
 
 /**

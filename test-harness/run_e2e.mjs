@@ -243,6 +243,16 @@ async function main() {
       const outName = file.replace(/\.(webp|jpg|jpeg)$/i, '.png');
       fs.writeFileSync(path.join(RENDERED_DIR, outName), Buffer.from(shot.data, 'base64'));
       res.renderedPng = path.join(RENDERED_DIR, outName);
+      if (res.height > 8000) {
+        const part2Name = file.replace(/\.(webp|jpg|jpeg)$/i, '_part2.png');
+        const part2 = await cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+          clip: { x: 0, y: 7500, width: res.width, height: res.height - 7500, scale: 1 }
+        });
+        fs.writeFileSync(path.join(RENDERED_DIR, part2Name), Buffer.from(part2.data, 'base64'));
+        res.renderedPngPart2 = path.join(RENDERED_DIR, part2Name);
+      }
       res.wallMs = Date.now() - t0;
       results.push(res);
 

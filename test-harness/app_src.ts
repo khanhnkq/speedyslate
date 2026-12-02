@@ -101,6 +101,8 @@ function sendWorker(msg: any, transfer?: Transferable[]): Promise<any> {
       box: b.box,
       chamberBox: b.chamberBox ?? null,
       patchKinds: (b.erasePatches || []).map((p: any) => p.dbg?.path || 'unknown'),
+      patchRingOutliers: (b.erasePatches || []).map((p: any) => p.dbg?.ringOutlierRatio ?? null),
+      patchBridges: (b.erasePatches || []).map((p: any) => p.dbg?.structureBridges ?? 0),
       patchCoversInk: (b.erasePatches || []).map((p: any) => p.dbg?.coversLineInk ?? true)
     }));
     encodeErasePatches(bubbles);

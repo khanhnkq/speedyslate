@@ -68,9 +68,35 @@ describe('StructureInpaint directional seam reconstruction', () => {
     for (let y = 1; y < 63; y++) for (let x = 78; x <= 81; x++) line(f, x, y);
     for (let y = 30; y <= 32; y++) for (let x = 1; x < 159; x++) line(f, x, y);
     setMask(f, 68, 20, 92, 44);
+    StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
+    StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
     const start = performance.now();
     const out = StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
     expect(out.bridgeCount).toBeGreaterThanOrEqual(1);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(15);
+  });
+
+  it('does not bridge disconnected dots separated by grey pixels', () => {
+    const f = fixture(64, 64);
+    for (const y of [19, 21, 42, 44]) for (let x = 29; x <= 32; x++) line(f, x, y);
+    for (let x = 29; x <= 32; x++) { line(f, x, 20, 150); line(f, x, 43, 150); }
+    setMask(f, 20, 22, 44, 42);
+    const out = StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
+    expect(out.bridgeCount).toBe(0);
+  });
+
+  it('handles masks touching every image edge with valid pixels', () => {
+    const f = fixture(32, 28);
+    setMask(f, 0, 0, 5, 7); setMask(f, 27, 0, 32, 7);
+    setMask(f, 0, 21, 5, 28); setMask(f, 27, 21, 32, 28);
+    const out = StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
+    expect(out.pixels).toHaveLength(f.w * f.h * 4);
+    for (let i = 0; i < out.pixels.length; i += 4) {
+      expect(Number.isFinite(out.pixels[i])).toBe(true);
+      expect(Number.isFinite(out.pixels[i + 1])).toBe(true);
+      expect(Number.isFinite(out.pixels[i + 2])).toBe(true);
+      expect(out.pixels[i + 3]).toBeGreaterThanOrEqual(0);
+      expect(out.pixels[i + 3]).toBeLessThanOrEqual(255);
+    }
   });
 });

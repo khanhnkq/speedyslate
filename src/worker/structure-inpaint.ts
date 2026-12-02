@@ -6,14 +6,13 @@ interface Corridor { a: Run; b: Run; axis: boolean }
 
 /** Reconstructs matched structural strokes over a clean Telea background. */
 export class StructureInpaint {
-  public static inpaintWithStructure(
-    data: Uint8ClampedArray, mask: Uint8Array, dil: Uint8Array,
-    w: number, h: number, teleaRadius = 4
-  ): { pixels: Uint8ClampedArray; bridgeCount: number } {
+  public static inpaintWithStructure(data: Uint8ClampedArray, mask: Uint8Array, dil: Uint8Array,
+    w: number, h: number, teleaRadius = 3): { pixels: Uint8ClampedArray; bridgeCount: number } {
     const bgData = new Uint8ClampedArray(data);
-    const corridors: Corridor[] = [];
-    corridors.push(...StructureInpaint.findCorridors(data, bgData, dil, w, h, false));
-    corridors.push(...StructureInpaint.findCorridors(data, bgData, dil, w, h, true));
+    const corridors = [
+      ...StructureInpaint.findCorridors(data, bgData, dil, w, h, false, teleaRadius),
+      ...StructureInpaint.findCorridors(data, bgData, dil, w, h, true, teleaRadius),
+    ];
     const pixels = InpaintSolver.teleaInpaint(bgData, dil, dil, w, h, teleaRadius);
     for (const corridor of corridors) StructureInpaint.paintCorridor(pixels, dil, w, h, corridor);
     featherTeleaAlpha(pixels, mask, w, h);
@@ -22,76 +21,111 @@ export class StructureInpaint {
 
   /** axis=false detects top/bottom runs; axis=true detects left/right runs. */
   private static findCorridors(data: Uint8ClampedArray, bgData: Uint8ClampedArray,
-    dil: Uint8Array, w: number, h: number, axis: boolean): Corridor[] {
+    dil: Uint8Array, w: number, h: number, axis: boolean, teleaRadius: number): Corridor[] {
     const span = axis ? w : h, cross = axis ? h : w;
     const idx = (p: number, c: number): number => axis ? c * w + p : p * w + c;
-    const rgb = (p: number, c: number): [number, number, number] => {
-      const q = idx(p, c) * 4;
-      return [data[q], data[q + 1], data[q + 2]];
-    };
-    const luma = (p: number, c: number): number => {
-      const [r, g, b] = rgb(p, c);
-      return (r * 299 + g * 587 + b * 114) / 1000;
-    };
-    const groups: Run[][] = [];
+    const sides: Run[][] = [];
     for (const side of [-1, 1]) {
-      const boundary: { p: number; c: number; l: number }[] = [];
-      const bgChannels: [number, number, number][] = [];
-      for (let p = 0; p < span; p++) for (let c = 0; c < cross; c++) {
-        const i = idx(p, c), inward = p - side;
-        if (inward < 0 || inward >= span || dil[i] || !dil[idx(inward, c)]) continue;
-        boundary.push({ p, c, l: luma(p, c) }); bgChannels.push(rgb(p, c));
+      // Two slots per cross coordinate retain both known rings without per-pixel objects.
+      const boundary = new Int16Array(cross * 2); boundary.fill(-1);
+      const bgR = new Uint8Array(cross * 2), bgG = new Uint8Array(cross * 2), bgB = new Uint8Array(cross * 2);
+      const strokeR = new Uint8Array(cross * 2), strokeG = new Uint8Array(cross * 2), strokeB = new Uint8Array(cross * 2);
+      const strokeP = new Int16Array(cross * 2); strokeP.fill(-1);
+      const bgHist = [new Int32Array(256), new Int32Array(256), new Int32Array(256)];
+      let bgCount = 0;
+      for (let c = 0; c < cross; c++) for (let d = 1; d <= 2; d++) {
+        let edge = -1;
+        if (side < 0) {
+          for (let q = 0; q < span && !dil[idx(q, c)]; q++) edge = q;
+          edge++;
+        } else {
+          for (let q = span - 1; q >= 0 && !dil[idx(q, c)]; q--) edge = q;
+          edge--;
+        }
+        const outside = edge + side * d;
+        if (edge < 0 || edge >= span || outside < 0 || outside >= span || dil[idx(outside, c)]) continue;
+        const slot = c * 2 + d - 1, q = idx(outside, c) * 4;
+        boundary[slot] = outside;
+        bgR[slot] = data[q]; bgG[slot] = data[q + 1]; bgB[slot] = data[q + 2];
+        bgHist[0][data[q]]++; bgHist[1][data[q + 1]]++; bgHist[2][data[q + 2]]++; bgCount++;
       }
-      if (boundary.length < 6) { groups.push([]); continue; }
-      const median = (values: number[]): number => {
-        values.sort((a, b) => a - b); return values[values.length >> 1];
-      };
-      const bg = [0, 1, 2].map(ch => median(bgChannels.map(v => v[ch])));
+      if (bgCount < 6) { sides.push([]); continue; }
+      const bg = bgHist.map(hist => StructureInpaint.histMedian(hist, bgCount));
       const bgLuma = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114;
-      boundary.sort((a, b) => a.c - b.c || a.p - b.p);
       const runs: Run[] = [];
-      let run: typeof boundary = [];
+      let active = false, sumP = 0, sumC = 0, sumR = 0, sumG = 0, sumB = 0, count = 0, lastP = -1, runC0 = 0, runC1 = 0;
       const flush = (): void => {
-        if (run.length < 2 || run.length > 14) { run = []; return; }
-        const pos = Math.round(run.reduce((s, v) => s + v.p, 0) / run.length);
-        const center = run.reduce((s, v) => s + v.c, 0) / run.length;
-        const colors = run.map(v => rgb(v.p, v.c));
-        const r = colors.reduce((s, v) => s + v[0], 0) / colors.length;
-        const g = colors.reduce((s, v) => s + v[1], 0) / colors.length;
-        const b = colors.reduce((s, v) => s + v[2], 0) / colors.length;
-        // Neutralize every detected endpoint, including unmatched strokes, before Telea.
-        for (const px of run) {
-          const q = idx(px.p, px.c) * 4;
-          bgData[q] = bg[0]; bgData[q + 1] = bg[1]; bgData[q + 2] = bg[2];
+        if (count >= 2 && count <= 28) {
+          const pos = Math.round(sumP / count), center = sumC / count;
+          // Require a contiguous two-pixel outward continuation, on every sampled core column.
+          let continuation = true;
+          const centerColumn = Math.round(sumC / count);
+          const c0 = Math.max(0, centerColumn - 1), c1 = Math.min(cross - 1, centerColumn + 1);
+          for (let c = c0; c <= c1 && continuation; c++) {
+            let foundCore = false;
+            for (let s = 0; s < 2; s++) {
+              const slot = c * 2 + s, coreP = strokeP[slot];
+              if (coreP < 0) continue;
+              foundCore = true;
+              let previous = coreP, previousC = c;
+              for (let d = 1; d <= 2; d++) {
+                let matchedC = -1;
+                for (let lateral = Math.max(0, previousC - 1); lateral <= Math.min(cross - 1, previousC + 1); lateral++) {
+                  const outP = previous + side;
+                  if (outP < 0 || outP >= span || dil[idx(outP, lateral)]) continue;
+                  const q = idx(outP, lateral) * 4;
+                  if (Math.hypot(data[q] - sumR / count, data[q + 1] - sumG / count, data[q + 2] - sumB / count) < 38) { matchedC = lateral; break; }
+                }
+                if (matchedC < 0) { continuation = false; break; }
+                previous += side; previousC = matchedC;
+              }
+            }
+            if (!foundCore && c === centerColumn) continuation = false;
+          }
+          if (continuation) runs.push({ pos, cross: center, width: count / 2, r: sumR / count, g: sumG / count, b: sumB / count });
+          // Neutralize the detected endpoint and its outward Telea sampling neighborhood.
+          for (let c = runC0; c <= runC1; c++) for (let s = 0; s < 2; s++) {
+            const slot = c * 2 + s, p = boundary[slot];
+            if (p < 0) continue;
+            for (let d = 0; d <= teleaRadius; d++) {
+              const outP = p + side * d;
+              if (outP < 0 || outP >= span || dil[idx(outP, c)]) continue;
+              const q = idx(outP, c) * 4; bgData[q] = bg[0]; bgData[q + 1] = bg[1]; bgData[q + 2] = bg[2];
+            }
+          }
         }
-        const continuation = pos + side * 2;
-        if (continuation >= 0 && continuation < span) {
-          const c = Math.max(0, Math.min(cross - 1, Math.round(center)));
-          const o = rgb(continuation, c);
-          if (Math.hypot(o[0] - r, o[1] - g, o[2] - b) < 38)
-            runs.push({ pos, cross: center, width: run.length, r, g, b });
-        }
-        run = [];
+        active = false; sumP = sumC = sumR = sumG = sumB = count = 0; lastP = -1; runC0 = 0; runC1 = 0;
       };
-      for (const px of boundary) {
-        if (Math.abs(px.l - bgLuma) <= 32) { flush(); continue; }
-        const prev = run[run.length - 1];
-        if (prev && (px.c - prev.c > 2 || Math.abs(px.p - prev.p) > 2)) flush();
-        run.push(px);
+      for (let c = 0; c < cross; c++) {
+        let cLuma = 0, cCount = 0, cP = -1, cR = 0, cG = 0, cB = 0;
+        for (let s = 0; s < 2; s++) {
+          const slot = c * 2 + s, p = boundary[slot];
+          if (p < 0) continue;
+          const q = idx(p, c) * 4;
+          cLuma += (data[q] * 299 + data[q + 1] * 587 + data[q + 2] * 114) / 1000;
+          cR += data[q]; cG += data[q + 1]; cB += data[q + 2]; cP = p; cCount++;
+          strokeP[slot] = p; strokeR[slot] = data[q]; strokeG[slot] = data[q + 1]; strokeB[slot] = data[q + 2];
+        }
+        if (!cCount || Math.abs(cLuma / cCount - bgLuma) <= 32) { flush(); continue; }
+        if (active && (c - lastP > 2 || Math.abs(cP - sumP / count) > 2)) flush();
+        if (!active) { active = true; runC0 = c; }
+        runC1 = c;
+        sumP += cP * cCount; sumC += c * cCount; sumR += cR; sumG += cG; sumB += cB; count += cCount; lastP = c;
       }
-      flush(); groups.push(runs);
+      flush(); sides.push(runs);
     }
-    const [negative, positive] = groups;
-    const used = new Uint8Array(positive.length), matched: Corridor[] = [];
+    const [negative, positive] = sides, used = new Uint8Array(positive.length), matched: Corridor[] = [];
+    let start = 0;
     for (const a of negative) {
+      const maxDx = Math.max(0, (span - a.pos) * 0.55);
+      while (start < positive.length && positive[start].cross < a.cross - maxDx) start++;
       let best = -1, bestScore = Infinity;
-      for (let j = 0; j < positive.length; j++) {
+      for (let j = start; j < positive.length && positive[j].cross <= a.cross + maxDx; j++) {
         if (used[j]) continue;
         const b = positive[j], distance = b.pos - a.pos;
-        const slope = Math.abs(a.cross - b.cross) <= distance * 0.55;
         const color = Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
         const widthRatio = Math.min(a.width, b.width) / Math.max(a.width, b.width);
-        if (distance <= 1 || !slope || color >= 42 || widthRatio < 0.5) continue;
+        if (distance <= 1 || Math.abs(a.cross - b.cross) > distance * 0.55 || color >= 42 || widthRatio < 0.5) continue;
         const score = color + Math.abs(a.cross - b.cross) * 2 + Math.abs(a.width - b.width);
         if (score < bestScore) { best = j; bestScore = score; }
       }
@@ -100,24 +134,26 @@ export class StructureInpaint {
     return matched;
   }
 
-  private static paintCorridor(pixels: Uint8ClampedArray, dil: Uint8Array,
-    w: number, h: number, corridor: Corridor): void {
-    const { a, b, axis } = corridor, distance = b.pos - a.pos;
-    const span = axis ? w : h, cross = axis ? h : w;
+  private static histMedian(histogram: Int32Array, count: number): number {
+    const target = count >> 1; let cumulative = 0;
+    for (let i = 0; i < histogram.length; i++) { cumulative += histogram[i]; if (cumulative > target) return i; }
+    return 0;
+  }
+
+  private static paintCorridor(pixels: Uint8ClampedArray, dil: Uint8Array, w: number, h: number, corridor: Corridor): void {
+    const { a, b, axis } = corridor, distance = b.pos - a.pos, cross = axis ? h : w;
     const idx = (p: number, c: number): number => axis ? c * w + p : p * w + c;
     for (let p = a.pos + 1; p < b.pos; p++) {
       const t = (p - a.pos) / distance, center = a.cross + (b.cross - a.cross) * t;
       const half = Math.max(0.5, (a.width * (1 - t) + b.width * t) * 0.5);
-      const color = [a.r * (1 - t) + b.r * t, a.g * (1 - t) + b.g * t, a.b * (1 - t) + b.b * t];
+      const r = a.r * (1 - t) + b.r * t, g = a.g * (1 - t) + b.g * t, blue = a.b * (1 - t) + b.b * t;
       for (let c = Math.max(0, Math.floor(center - half - 0.5)); c <= Math.min(cross - 1, Math.ceil(center + half + 0.5)); c++) {
-        const i = idx(p, c);
-        if (!dil[i]) continue;
-        const d = Math.abs(c - center), alpha = d <= half - 0.5 ? 1 : Math.max(0, Math.min(1, half + 0.5 - d));
-        const q = i * 4;
-        for (let ch = 0; ch < 3; ch++) pixels[q + ch] = color[ch] * alpha + pixels[q + ch] * (1 - alpha);
-        pixels[q + 3] = 255;
+        const i = idx(p, c); if (!dil[i]) continue;
+        const d = Math.abs(c - center), alpha = d <= half - 0.5 ? 1 : Math.max(0, Math.min(1, half + 0.5 - d)), q = i * 4;
+        pixels[q] = r * alpha + pixels[q] * (1 - alpha); pixels[q + 1] = g * alpha + pixels[q + 1] * (1 - alpha);
+        pixels[q + 2] = blue * alpha + pixels[q + 2] * (1 - alpha); pixels[q + 3] = 255;
       }
     }
-    void span; void h;
+    void h;
   }
 }

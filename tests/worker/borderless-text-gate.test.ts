@@ -12,6 +12,16 @@ function item(text: string, confidence = 0.9, box = { x: 0, y: 0, width: 60, hei
 }
 
 describe('BorderlessTextGate', () => {
+  it('admits outlined black text with a white halo on a light-grey wall', () => {
+    const img = image(100, 24, 222);
+    for (let y = 5; y < 19; y++) for (let x = 8; x < 92; x++) {
+      const edge = (x % 11 < 2 && y % 6 < 4) || (x % 17 < 3 && y % 8 < 5);
+      const halo = (x % 11 < 4 && y % 6 < 6) || (x % 17 < 5 && y % 8 < 7);
+      if (edge) img.data.set([15, 15, 15, 255], (y * img.width + x) * 4);
+      else if (halo) img.data.set([252, 252, 252, 255], (y * img.width + x) * 4);
+    }
+    expect(Gate.isPlausibleBorderlessDialogue(img, { x: 0, y: 0, width: 100, height: 24 })).toBe(true);
+  });
   it('admits outlined dialogue over lined art and retains dialogue text', () => {
     const img = image();
     for (let y = 15; y < 40; y++) for (let x = 5; x < 175; x++) {

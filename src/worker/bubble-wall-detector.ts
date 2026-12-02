@@ -23,8 +23,52 @@ export class BubbleWallDetector {
     const shared = this.resolveSharedPaperLuma(img, topBox, botBox);
     if (typeof shared === 'boolean') return shared;
 
+    if (gapY1 - gapY0 >= 16) {
+      const unionStart = Math.max(0, Math.floor(Math.min(topBox.x, botBox.x)));
+      const unionEnd = Math.min(img.width - 1, Math.ceil(Math.max(topBox.x + topBox.width, botBox.x + botBox.width)) - 1);
+      if (unionEnd >= unionStart && this.hasWideGapCurve(
+        img, shared.paperLuma, unionStart, unionEnd, gapY0 + 1, gapY1 - 2
+      )) return true;
+    }
+
     const span = this.computeProbeSpan(topBox.x, topBox.width, botBox.x, botBox.width, img.width);
     return span ? this.scanGapForWall(img, shared.paperLuma, shared.isLightPair, span[0], span[1], gapY0 + 1, gapY1 - 2, true) : false;
+  }
+
+  /** Wide inter-box gaps can expose figure-8 walls outside the shared text overlap. */
+  private static hasWideGapCurve(
+    img: PagePixelBuffer, paperLuma: number, spanStart: number, spanEnd: number, gapStart: number, gapEnd: number
+  ): boolean {
+    const spanLen = spanEnd - spanStart + 1;
+    const g0 = Math.max(0, gapStart), g1 = Math.min(img.height - 1, gapEnd);
+    const gapLen = g1 - g0 + 1;
+    if (spanLen < 24 || gapLen < 1) return false;
+    const mask = new Uint8Array(spanLen * gapLen);
+    for (let y = g0; y <= g1; y++) for (let x = spanStart; x <= spanEnd; x++) {
+      const value = this.pixelLuma(img.data, img.width, x, y);
+      if (Math.abs(value - paperLuma) > 55 && value <= 115) mask[(y - g0) * spanLen + x - spanStart] = 1;
+    }
+    const visited = new Uint8Array(mask.length);
+    const required = Math.max(24, spanLen * 0.40);
+    for (let i = 0; i < mask.length; i++) {
+      if (!mask[i] || visited[i]) continue;
+      const queue = [i];
+      visited[i] = 1;
+      let minX = i % spanLen, maxX = minX;
+      for (let qi = 0; qi < queue.length; qi++) {
+        const at = queue[qi], row = Math.floor(at / spanLen), col = at % spanLen;
+        minX = Math.min(minX, col); maxX = Math.max(maxX, col);
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const ny = row + dy, nx = col + dx;
+          if (ny < 0 || ny >= gapLen || nx < 0 || nx >= spanLen) continue;
+          const ni = ny * spanLen + nx;
+          if (mask[ni] && !visited[ni]) { visited[ni] = 1; queue.push(ni); }
+        }
+      }
+      if (maxX - minX + 1 >= required) return true;
+    }
+    return false;
   }
 
   /** Returns true if a vertical wall or opposite-polarity background separates colA and colB. */

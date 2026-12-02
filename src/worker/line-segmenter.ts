@@ -253,21 +253,28 @@ export class LineSegmenter {
         const padX = 7;
         const kept = runs.filter((r) => r.x1 - r.x0 >= 10);
         if (kept.length === 0) kept.push({ x0: 0, x1: w - 1 });
-        const lineY0 = box.y + l.startY;
+        let paddedStartY = l.startY;
+        let paddedEndY = l.startY + l.height;
+        if (l.height <= 12) {
+          if (paddedStartY > 0 && textPixelsPerRow[paddedStartY - 1] < minTextPixels) paddedStartY--;
+          if (paddedEndY < h && textPixelsPerRow[paddedEndY] < minTextPixels) paddedEndY++;
+        }
+        const lineY0 = box.y + paddedStartY;
+        const lineHeight = paddedEndY - paddedStartY;
         return kept
           .map((r) => {
             let finalX0 = box.x + r.x0 - padX;
             if (finalX0 < box.x) {
               finalX0 = LineSegmenter.extendEdgeWithoutWall(
                 ctx, box.x - 1, box.x - Math.max(0, finalX0), -1,
-                lineY0, l.height, canvasW, canvasH, textIsDark
+                lineY0, lineHeight, canvasW, canvasH, textIsDark
               );
             }
             let finalX1 = box.x + r.x1 + padX;
             if (finalX1 >= box.x + w) {
               finalX1 = LineSegmenter.extendEdgeWithoutWall(
                 ctx, box.x + w, Math.min(canvasW - 1, finalX1) - (box.x + w) + 1, 1,
-                lineY0, l.height, canvasW, canvasH, textIsDark
+                lineY0, lineHeight, canvasW, canvasH, textIsDark
               );
             }
             const clamped = ImageUtils.clampBox(
@@ -275,7 +282,7 @@ export class LineSegmenter {
                 x: finalX0,
                 y: lineY0,
                 width: finalX1 - finalX0 + 1,
-                height: l.height,
+                height: lineHeight,
                 confidence: box.confidence
               },
               canvasW,

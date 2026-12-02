@@ -17,22 +17,28 @@ export class BorderlessTextGate {
     const { data, width, height } = img;
     const x0 = Math.max(0, Math.floor(box.x)), x1 = Math.min(width - 1, Math.ceil(box.x + box.width) - 1);
     const y0 = Math.max(0, Math.floor(box.y)), y1 = Math.min(height - 1, Math.ceil(box.y + box.height) - 1);
-    let dark = 0, bright = 0, transitions = 0, previous = 0, n = 0;
+    let dark = 0, bright = 0, absDark = 0, absBright = 0, transitions = 0, previous = 0, n = 0;
     const local: number[] = [];
     for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) local.push(luma(data, (y * width + x) * 4));
     if (local.length < 40) return false;
     const sorted = local.slice().sort((a, b) => a - b), mid = sorted[sorted.length >> 1];
+    const brightThresh = mid >= 195 ? Math.min(244, mid + 14) : Math.min(244, mid + 36);
+    const darkThresh = Math.max(45, mid - 42);
     for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) {
       const v = luma(data, (y * width + x) * 4);
-      if (v < mid - 42) dark++;
-      if (v > mid + 42) bright++;
-      const cls = v < mid - 42 ? 1 : v > mid + 42 ? 2 : 0;
+      if (v <= darkThresh) dark++;
+      if (v >= brightThresh) bright++;
+      if (v <= 75) absDark++;
+      if (v >= 225) absBright++;
+      const cls = v <= darkThresh ? 1 : v >= brightThresh ? 2 : 0;
       if (cls && previous && cls !== previous) transitions++;
       if (cls) previous = cls;
       n++;
     }
     const df = dark / n, bf = bright / n;
-    return (df > 0.025 && bf > 0.025 && df < 0.48 && bf < 0.65) ||
+    const absDarkFrac = absDark / n, absBrightFrac = absBright / n;
+    return (df > 0.025 && bf > 0.025) ||
+      (absDarkFrac >= 0.03 && absBrightFrac >= 0.03 && transitions >= 4) ||
       (transitions >= Math.max(4, box.width * 0.04) && df > 0.04 && bf > 0.04);
   }
 

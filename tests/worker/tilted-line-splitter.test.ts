@@ -119,6 +119,7 @@ describe('TiltedLineSplitter', () => {
     const ctx = { getImageData: () => ({ data }) } as any;
     const boxes = LineSegmenter.segmentLines(ctx, { x: 0, y: 0, width, height, confidence: 0.9 }, width, height);
     expect(boxes).toHaveLength(2);
+    expect(boxes.some(box => box.height > 9)).toBe(true);
   });
 
   it('keeps all four distinct parallel tilted quads during overlap suppression', () => {
@@ -126,6 +127,23 @@ describe('TiltedLineSplitter', () => {
     const lines = TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, true, img.width, img.height, 6)!;
     expect(lines).toHaveLength(4);
     expect(ComicDetEngine.suppressOverlappingBoxes(lines)).toHaveLength(4);
+  });
+  it('preserves each split line quad when the source box has a larger parent quad', () => {
+    const img = makeBlock(4, 7);
+    const parent = {
+      ...whole(img), confidence: 0.9, kind: 'dialogue' as const,
+      quad: [[0, 0], [img.width - 1, 0], [img.width - 1, img.height - 1], [0, img.height - 1]] as [number, number][]
+    };
+    const ctx = { getImageData: () => img } as any;
+    const parts = LineSegmenter.segmentLines(ctx, parent, img.width, img.height);
+    expect(parts).toHaveLength(4);
+    const parentVSpan = Math.max(...parent.quad.map(p => p[1])) - Math.min(...parent.quad.map(p => p[1]));
+    for (const part of parts) {
+      expect(part.quad).toHaveLength(4);
+      const partVSpan = Math.max(...part.quad!.map(p => p[1])) - Math.min(...part.quad!.map(p => p[1]));
+      expect(partVSpan).toBeLessThan(parentVSpan);
+    }
+    expect(ComicDetEngine.suppressOverlappingBoxes(parts)).toHaveLength(4);
   });
 
   it('merges narrow tokens with compatible tilt and rejects incompatible tilt', () => {

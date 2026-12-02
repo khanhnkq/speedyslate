@@ -124,6 +124,19 @@ describe('BubbleWallDetector & BubbleAggregator wall separation', () => {
     expect(out).toHaveLength(2);
   });
 
+  it('detects a long divider reaching the left border across a wide open figure-8 waist', () => {
+    const img = createBuffer(280, 160, 255);
+    const top = { x: 95, y: 30, width: 86, height: 30 };
+    const bottom = { x: 95, y: 120, width: 86, height: 30 };
+    paintRect(img, 95, 76, 54, 2, 10);
+    expect(BubbleWallDetector.hasHorizontalWallBetween(img, top, bottom)).toBe(true);
+    const out = BubbleAggregator.aggregateDialogues([
+      makeItem({ originalText: 'OH,', box: top }),
+      makeItem({ originalText: 'MAMOOMAM...?', box: bottom })
+    ], img.width, img.height, undefined, img);
+    expect(out).toHaveLength(2);
+  });
+
   it('merges 3 stacked lines inside a single convex oval bubble on white paper', () => {
     const pageImg = createBuffer(400, 300, 255);
     // Oval dark rim strictly outside the interior text column

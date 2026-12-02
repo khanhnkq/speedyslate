@@ -2,7 +2,6 @@ import { ErasePatch } from '../shared/types';
 import { computeCurvedBorderShield, InnerTextRect } from './border-shield';
 import {
   buildDarkProximityMask,
-  featherTeleaAlpha,
   fillEnclosedBrightCores,
   filterMask,
   resolveInnerLocalBg
@@ -10,6 +9,7 @@ import {
 import { InpaintSolver } from './inpaint-solver';
 import { PolygonDeskew } from './polygon-deskew';
 import { evaluateFlatRing, refineFuchidoriMask } from './fuchidori-mask';
+import { StructureInpaint } from './structure-inpaint';
 
 export type { InnerTextRect };
 
@@ -237,18 +237,17 @@ export class EraseMasker {
             const p = i * 4;
             out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
           }
-          return { x, y, width: w, height: h, pixels: out, dbg: { path: 'flat', std, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio } };
+          return { x, y, width: w, height: h, pixels: out, dbg: { path: 'flat', std, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: 0 } };
     }
 
-    const inpainted = InpaintSolver.teleaInpaint(data, dil, dil, w, h, 4);
-    featherTeleaAlpha(inpainted, mask, w, h);
+    const { pixels: inpainted, bridgeCount } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 4);
     return {
       x,
       y,
       width: w,
       height: h,
       pixels: inpainted,
-      dbg: { path: 'telea', guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio }
+      dbg: { path: 'telea', guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: bridgeCount }
     };
   }
 

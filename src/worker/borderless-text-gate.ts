@@ -8,7 +8,10 @@ const luma = (d: Uint8ClampedArray, i: number) => (d[i] * 77 + d[i + 1] * 150 + 
 /** Filters non-bubble OCR candidates using their visual stroke and script context. */
 export class BorderlessTextGate {
   public static isPlausibleBorderlessDialogue(img: PagePixelBuffer, box: BoundingBox): boolean {
-    if (box.height < 12 || box.height > 56 || box.width < 36 ||
+    const effH = box.quad
+      ? Math.hypot(box.quad[3][0] - box.quad[0][0], box.quad[3][1] - box.quad[0][1])
+      : (box.width / Math.max(1, box.height) >= 2.8 ? box.height * 0.55 : box.height);
+    if (effH < 10 || effH > 56 || box.height > 95 || box.width < 36 ||
       (box.width / Math.max(1, box.height) < 1.45 && box.height > 36) ||
       SfxGate.isTiltedQuad(box, 20) || this.isLowContrastPrintedArt(img, box)) return false;
     const { data, width, height } = img;
@@ -29,7 +32,7 @@ export class BorderlessTextGate {
       n++;
     }
     const df = dark / n, bf = bright / n;
-    return (df > 0.035 && bf > 0.035 && df < 0.48 && bf < 0.65) ||
+    return (df > 0.025 && bf > 0.025 && df < 0.48 && bf < 0.65) ||
       (transitions >= Math.max(4, box.width * 0.04) && df > 0.04 && bf > 0.04);
   }
 
@@ -49,6 +52,8 @@ export class BorderlessTextGate {
     const text = item.originalText.trim(), conf = item.confidence ?? 0;
     if (!text) return false;
     const cjkCount = (text.match(CJK) || []).length;
+    if ((item.box.height >= 60 && conf < 0.72 && text.length <= 5) ||
+        (/^[a-zA-Z0-9]{1,2}\s*[-–—]\s*[a-zA-Z0-9]{1,2}$/.test(text) && conf < 0.75)) return false;
     if (inCleanBubble) {
       if (cjkCount || /\b(OH\.?|AH|NO|YES|OK|\.\.\.)\b/i.test(text)) return true;
       return !/^(?:\d|[Ddw])$/i.test(text) || Boolean(item.box.kind === 'dialogue' && /^(?:OH\.?|AH|NO|YES|OK)$/i.test(text));
@@ -62,7 +67,7 @@ export class BorderlessTextGate {
     if (cjkCount && cjkCount <= 3 && conf < 0.78) return false;
     if (cjkCount >= 2 && conf >= 0.78) return true;
     const words = text.match(/[A-Za-z]{2,}/g) || [];
-    if (words.length >= 2) return true;
+    if (words.length >= 2) return conf >= 0.45;
     return (text.match(/[A-Za-z]/g) || []).length >= 4 && conf >= 0.72 && /^[A-Za-z][A-Za-z'~,.!?… -]*$/.test(text);
   }
 

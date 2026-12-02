@@ -82,7 +82,10 @@ export class StructureInpaint {
             }
             if (!foundCore && c === centerColumn) continuation = false;
           }
-          if (continuation) runs.push({ pos, cross: center, width: count / 2, r: sumR / count, g: sumG / count, b: sumB / count });
+          const runWidth = count / 2;
+          if (continuation && (runWidth > 1 || Math.abs((sumR / count * 0.299 + sumG / count * 0.587 + sumB / count * 0.114) - bgLuma) > 48)) {
+            runs.push({ pos, cross: center, width: runWidth, r: sumR / count, g: sumG / count, b: sumB / count });
+          }
           // Neutralize the detected endpoint and its outward Telea sampling neighborhood.
           for (let c = runC0; c <= runC1; c++) for (let s = 0; s < 2; s++) {
             const slot = c * 2 + s, p = boundary[slot];

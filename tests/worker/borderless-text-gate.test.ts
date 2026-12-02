@@ -39,6 +39,19 @@ describe('BorderlessTextGate', () => {
     expect(Gate.shouldKeepBorderlessItem(img, item('Sorry, AD...', 0.9, { x: 30, y: 8, width: 100, height: 20 }), false)).toBe(true);
   });
 
+  it('admits wide tilted outlined dialogue and rejects giant short hallucinations in clean bubbles', () => {
+    const img = image(320, 100, 180);
+    for (let y = 12; y < 70; y++) for (let x = 5; x < 310; x++) {
+      const v = (x % 8 < 2 || y % 7 === 0) ? 15 : (x % 6 < 2 ? 248 : 180);
+      img.data.set([v, v, v, 255], (y * img.width + x) * 4);
+    }
+    const box = { x: 4, y: 8, width: 306, height: 77 };
+    expect(Gate.isPlausibleBorderlessDialogue(img, box)).toBe(true);
+    for (const text of ['o-y', 'o1-4y']) {
+      expect(Gate.shouldKeepBorderlessItem(image(260, 140), item(text, 0.52, { x: 8, y: 8, width: 220, height: 120 }), true)).toBe(false);
+    }
+  });
+
   it('keeps short enclosed dialogue and genuine CJK dialogue', () => {
     for (const t of ['OH.', 'AH', 'NO']) expect(Gate.shouldKeepBorderlessItem(image(), item(t), true)).toBe(true);
     expect(Gate.shouldKeepBorderlessItem(image(), item('なにこれ？', 0.9), false)).toBe(true);

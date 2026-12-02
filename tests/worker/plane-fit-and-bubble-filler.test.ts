@@ -16,12 +16,15 @@ function bubble(top: [number, number, number], bottom: [number, number, number],
     const rim = outer < 1 && !inside;
     const bg = inside ? top.map((v, c) => Math.round(v + (bottom[c] - v) * t)) : [235, 235, 235];
     let rgb = rim ? (options.darkText ? [12, 12, 14] : [35, 35, 38]) : bg;
-    // A narrow outlined tail continues from the oval to the crop's bottom edge.
-    if (options.tail && x >= 56 && x <= 64 && y >= 81 && y < H && y > 83) {
-      rgb = x === 56 || x === 64 ? [35, 35, 38] : [248, 235, 238];
+    // A tapered outlined tail widens from the lower oval rim, then narrows to a point.
+    if (options.tail && y >= 78) {
+      const halfWidth = Math.max(0, (H - 1 - y) * 0.48);
+      if (Math.abs(x - 60) <= halfWidth) {
+        rgb = Math.abs(Math.abs(x - 60) - halfWidth) < 1.1 ? [35, 35, 38] : [248, 235, 238];
+      }
     }
     const text = inside && x >= 49 && x <= 52 && y >= 45 && y <= 56;
-    const welded = options.welded && inside && x >= 23 && x <= 28 && y >= 47 && y <= 51;
+    const welded = options.welded && inside && x >= 18 && x <= 24 && y === 49;
     if (text || welded) rgb = options.darkText ? [245, 245, 245] : [0, 0, 0];
     data[p] = rgb[0]; data[p + 1] = rgb[1]; data[p + 2] = rgb[2]; data[p + 3] = 255;
   }
@@ -83,9 +86,10 @@ describe('PlaneFitFill and chamber-anchored BubbleFiller', () => {
   });
 
   it('erases a glyph welded to the inner oval rim while preserving the outer rim', () => {
-    const patch = BubbleFiller.buildBubblePatch(bubble([245, 245, 245], [238, 238, 238], { welded: true }), 0, 0, lines, chamber);
+    const patch = BubbleFiller.buildBubblePatch(bubble([245, 245, 245], [238, 238, 238], { welded: true }), 0, 0, [{ x: 18, y: 45, width: 35, height: 12 }], chamber);
     expect(patch?.dbg.coversLineInk).toBe(true);
-    expect(patch?.pixels[(49 * W + 25) * 4 + 3]).toBe(255);
-    expect(patch?.pixels[(49 * W + 16) * 4 + 3]).toBe(0);
+    expect(patch?.pixels[(49 * W + 19) * 4 + 3]).toBe(255);
+    expect(patch?.pixels[(49 * W + 24) * 4 + 3]).toBe(255);
+    expect(patch?.pixels[(49 * W + 17) * 4 + 3]).toBe(0);
   });
 });

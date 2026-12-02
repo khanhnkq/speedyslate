@@ -106,7 +106,7 @@ export function evaluateResults(pages, presetId = 'ppocr-v6-multilingual') {
   const topBubble = topBubbles.join(' ').toUpperCase();
   const topBubbleHasCute = topBubbles.some((text) => /CUTE|SOOHYUN/i.test(text));
   const topBubbleMergedOutsideText = topBubbles.some((text) => /MAMOOMAM/i.test(text));
-  check(checks, 'page-6-shirt-logo-and-bubble', Boolean(p6 && !shirtNoise && topBubbleHasCute && !topBubbleMergedOutsideText), p6 ? `shirt false positive: ${shirtNoise}; top-left: ${topBubble || '(empty)'}` : 'page-6 missing');
+  check(checks, 'page-6-shirt-logo-and-bubble', Boolean(p6 && !shirtNoise && topBubbleHasCute && !topBubbleMergedOutsideText && !/mamoom/i.test(topBubble || '')), p6 ? `shirt false positive: ${shirtNoise}; top-left: ${topBubble || '(empty)'}` : 'page-6 missing');
   return { passed: checks.every((result) => result.passed), metrics, checks };
 }
 

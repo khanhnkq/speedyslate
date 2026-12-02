@@ -54,6 +54,15 @@ describe('StructureInpaint directional seam reconstruction', () => {
     for (let x = 31; x < 57; x++) expect(lum(f, x, 30, out.pixels)).toBeLessThanOrEqual(75);
   });
 
+  it('reconnects a 1px high contrast comic frame through the text mask', () => {
+    const f = fixture(90, 60, 220);
+    for (let x = 3; x < 87; x++) line(f, x, 30, 20);
+    setMask(f, 30, 22, 58, 39);
+    const out = StructureInpaint.inpaintWithStructure(f.data, f.mask, f.dil, f.w, f.h);
+    expect(out.bridgeCount).toBeGreaterThanOrEqual(1);
+    expect(lum(f, 44, 30, out.pixels)).toBeLessThanOrEqual(85);
+  });
+
   it('does not extend an unmatched line across the mask', () => {
     const f = fixture(70, 60);
     for (let y = 3; y < 22; y++) for (let x = 33; x <= 36; x++) line(f, x, y);

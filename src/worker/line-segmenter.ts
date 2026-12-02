@@ -72,6 +72,11 @@ export class LineSegmenter {
       }
       const isTextPx = (luma: number): boolean => (textIsDark ? luma <= otsuT : luma > otsuT);
 
+      if (PolygonDeskew.shouldWarp(box.angleDeg) && h >= 34 && h <= w * 2.2) {
+        const tilted = TiltedLineSplitter.splitTiltedLines(imgData, box, otsuT, textIsDark, canvasW, canvasH, box.angleDeg);
+        if (tilted && tilted.length >= 2) return tilted;
+      }
+
       // 2. Count text-like pixels per row, ignoring the outer 8% columns —
       // oval bubble borders and corner art hug the box edges and would
       // otherwise keep every row above the threshold, merging all lines.
@@ -100,27 +105,27 @@ export class LineSegmenter {
         } else if (!hasText && inLine) {
           inLine = false;
           const lineH = y - startY;
-          if (lineH >= 11) {
+          if (lineH >= (h < 36 ? 8 : 11)) {
             lines.push({ startY, height: lineH });
           }
         }
       }
       if (inLine) {
         const lineH = h - startY;
-        if (lineH >= 11) {
+        if (lineH >= (h < 36 ? 8 : 11)) {
           lines.push({ startY, height: lineH });
         }
       }
 
-      if (lines.length <= 1 && h >= 34) {
-        const valleyLines = TiltedLineSplitter.findValleySplitRows(textPixelsPerRow, h, 10);
+      if (lines.length <= 1 && h >= 24) {
+        const valleyLines = TiltedLineSplitter.findValleySplitRows(textPixelsPerRow, h, h < 36 ? 8 : 10);
         if (valleyLines.length > 1) {
           lines.length = 0;
           lines.push(...valleyLines);
         }
       }
-      if (lines.length <= 1 && h >= 42 && h <= w * 2.2) {
-        const tilted = TiltedLineSplitter.splitTiltedLines(imgData, box, otsuT, textIsDark, canvasW, canvasH);
+      if (lines.length <= 1 && h >= 34 && h <= w * 2.2) {
+        const tilted = TiltedLineSplitter.splitTiltedLines(imgData, box, otsuT, textIsDark, canvasW, canvasH, box.angleDeg);
         if (tilted && tilted.length >= 2) return tilted;
       }
       if (lines.length <= 1) return [box];

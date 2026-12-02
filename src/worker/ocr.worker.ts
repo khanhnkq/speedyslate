@@ -272,7 +272,7 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
             }
             const lineBoxes: BoundingBox[] = [];
             for (const b of boxes) {
-              if (b.height >= (b.kind === 'free' ? 42 : 36) && b.height <= b.width * 2.2) {
+              if (b.height >= (b.kind === 'free' ? 42 : 26) && b.height <= b.width * 2.2) {
                 const parts = LineSegmenter.segmentLines(ctx, b, width, height);
                 for (const p of parts) lineBoxes.push({ ...p, kind: b.kind, quad: b.quad, angleDeg: b.angleDeg });
               } else {

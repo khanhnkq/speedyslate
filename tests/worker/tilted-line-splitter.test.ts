@@ -4,6 +4,7 @@ import { PaddleDetEngine } from '../../src/worker/paddle-det';
 import { BoundingBox } from '../../src/shared/types';
 import { PolygonDeskew } from '../../src/worker/polygon-deskew';
 import { LineSegmenter } from '../../src/worker/line-segmenter';
+import { ComicDetEngine } from '../../src/worker/comic-det';
 
 function makeBlock(lines: number, angle: number, darkText = true) {
   const width = 190, height = lines * 22 + 20;
@@ -108,6 +109,25 @@ describe('TiltedLineSplitter', () => {
     expect(boxes.length).toBeGreaterThanOrEqual(2);
     for (const box of boxes) { expect(box.angleDeg).toBe(-6); expect(box.quad).toHaveLength(4); }
   });
+  it('splits a compact 220×30 two-line box with 9px bands', () => {
+    const width = 220, height = 30;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) data.set([255, 255, 255, 255], i * 4);
+    for (const [y0, y1] of [[4, 13], [15, 24]]) {
+      for (let y = y0; y < y1; y++) for (let x = 8; x < width - 8; x++) data.set([20, 20, 20, 255], (y * width + x) * 4);
+    }
+    const ctx = { getImageData: () => ({ data }) } as any;
+    const boxes = LineSegmenter.segmentLines(ctx, { x: 0, y: 0, width, height, confidence: 0.9 }, width, height);
+    expect(boxes).toHaveLength(2);
+  });
+
+  it('keeps all four distinct parallel tilted quads during overlap suppression', () => {
+    const img = makeBlock(4, 6);
+    const lines = TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, true, img.width, img.height, 6)!;
+    expect(lines).toHaveLength(4);
+    expect(ComicDetEngine.suppressOverlappingBoxes(lines)).toHaveLength(4);
+  });
+
   it('merges narrow tokens with compatible tilt and rejects incompatible tilt', () => {
     const base = { y:20,height:26,confidence:0.9,kind:'dialogue' as const };
     const merged = PaddleDetEngine.mergeHorizontalBoxes([

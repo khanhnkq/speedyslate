@@ -186,6 +186,19 @@ export class ComicDetEngine implements ITextDetector {
       const cArea = Math.max(1, cand.width * cand.height);
       const suppressed = kept.some((k) => {
         if ((k.kind === 'sfx') !== (cand.kind === 'sfx')) return false;
+        if (k.quad?.length === 4 && cand.quad?.length === 4 &&
+            Math.abs((k.angleDeg ?? 0) - (cand.angleDeg ?? 0)) <= 6 && Math.abs(k.angleDeg ?? 0) >= 4) {
+          const theta = (((k.angleDeg ?? 0) + (cand.angleDeg ?? 0)) / 2) * Math.PI / 180;
+          const vx = -Math.sin(theta), vy = Math.cos(theta);
+          const interval = (quad: NonNullable<BoundingBox['quad']>) => {
+            const values = quad.map(([x, y]) => x * vx + y * vy);
+            return { min: Math.min(...values), max: Math.max(...values) };
+          };
+          const kv = interval(k.quad), cv = interval(cand.quad);
+          const overlap = Math.max(0, Math.min(kv.max, cv.max) - Math.max(kv.min, cv.min));
+          const span = Math.min(kv.max - kv.min, cv.max - cv.min);
+          if (overlap / Math.max(1, span) < 0.35) return false;
+        }
         const ix = Math.max(0, Math.min(k.x + k.width, cand.x + cand.width) - Math.max(k.x, cand.x));
         const iy = Math.max(0, Math.min(k.y + k.height, cand.y + cand.height) - Math.max(k.y, cand.y));
         const inter = ix * iy;

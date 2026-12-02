@@ -108,7 +108,7 @@ export class BubbleWallDetector {
       }
       maxSpanCols = Math.max(maxSpanCols, maxCol - minCol + 1);
     }
-    return maxSpanCols / spanLen >= 0.75;
+    return maxSpanCols >= 12 && maxSpanCols / spanLen >= 0.55;
   }
 
   /** Resolves shared paper luma; returns true for opposite polarities and false for unknown. */

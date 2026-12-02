@@ -121,6 +121,18 @@ describe('TiltedLineSplitter', () => {
     expect(boxes).toHaveLength(2);
     expect(boxes.some(box => box.height > 9)).toBe(true);
   });
+  it('keeps compact bands separated by one blank row non-overlapping', () => {
+    const width = 220, height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) data.set([255, 255, 255, 255], i * 4);
+    for (const [y0, y1] of [[2, 11], [12, 21]]) {
+      for (let y = y0; y < y1; y++) for (let x = 8; x < width - 8; x++) data.set([20, 20, 20, 255], (y * width + x) * 4);
+    }
+    const ctx = { getImageData: () => ({ data }) } as any;
+    const parts = LineSegmenter.segmentLines(ctx, { x: 0, y: 0, width, height, confidence: 0.9 }, width, height);
+    expect(parts).toHaveLength(2);
+    expect(parts[0].y + parts[0].height).toBeLessThanOrEqual(parts[1].y);
+  });
 
   it('keeps all four distinct parallel tilted quads during overlap suppression', () => {
     const img = makeBlock(4, 6);

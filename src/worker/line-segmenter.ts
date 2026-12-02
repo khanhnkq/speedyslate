@@ -200,7 +200,7 @@ export class LineSegmenter {
 
       // 5. Tighten each line horizontally. When a solid interior overlaps the
       // band's y-range, exclude its columns — the line splits at the intruder.
-      return lines.flatMap((l) => {
+      return lines.flatMap((l, idx) => {
         const bandY0 = l.startY;
         const bandY1 = l.startY + l.height;
         const blocks = solidRects.filter((r) => r.y0 < bandY1 && r.y1 > bandY0);
@@ -256,8 +256,14 @@ export class LineSegmenter {
         let paddedStartY = l.startY;
         let paddedEndY = l.startY + l.height;
         if (l.height <= 12) {
-          if (paddedStartY > 0 && textPixelsPerRow[paddedStartY - 1] < minTextPixels) paddedStartY--;
-          if (paddedEndY < h && textPixelsPerRow[paddedEndY] < minTextPixels) paddedEndY++;
+          const prevEnd = idx > 0 ? lines[idx - 1].startY + lines[idx - 1].height : 0;
+          const nextStart = idx + 1 < lines.length ? lines[idx + 1].startY : h;
+          const gapAbove = l.startY - prevEnd;
+          const gapBelow = nextStart - (l.startY + l.height);
+          const canPadAbove = idx === 0 ? l.startY >= 1 : gapAbove >= 1;
+          const canPadBelow = idx === lines.length - 1 ? gapBelow >= 1 : gapBelow >= 2;
+          if (canPadAbove && textPixelsPerRow[paddedStartY - 1] < minTextPixels) paddedStartY--;
+          if (canPadBelow && textPixelsPerRow[paddedEndY] < minTextPixels) paddedEndY++;
         }
         const lineY0 = box.y + paddedStartY;
         const lineHeight = paddedEndY - paddedStartY;

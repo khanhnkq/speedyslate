@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { TiltedLineSplitter } from '../../src/worker/tilted-line-splitter';
+import { PaddleDetEngine } from '../../src/worker/paddle-det';
+import { BoundingBox } from '../../src/shared/types';
+
+function makeBlock(lines: number, angle: number, darkText = true) {
+  const width = 190, height = lines * 22 + 20;
+  const bg = darkText ? 255 : 20, ink = darkText ? 15 : 245;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set([bg,bg,bg,255], i*4);
+  const rad = angle * Math.PI / 180;
+  for (let line = 0; line < lines; line++) {
+    const cy = 12 + line * 22;
+    for (let gx = 18; gx < width - 18; gx += 13) {
+      for (let gy = -5; gy <= 5; gy++) for (let gx2 = 0; gx2 < 7; gx2++) {
+        const u = gx + gx2 - width/2, v = gy + cy - height/2;
+        const x = Math.round(width/2 + u*Math.cos(rad) - v*Math.sin(rad));
+        const y = Math.round(height/2 + u*Math.sin(rad) + v*Math.cos(rad));
+        if (x >= 0 && x < width && y >= 0 && y < height) data.set([ink,ink,ink,255], (y*width+x)*4);
+      }
+    }
+  }
+  return { data, width, height };
+}
+const whole = (img: {width:number;height:number}): BoundingBox => ({x:0,y:0,width:img.width,height:img.height});
+
+describe('TiltedLineSplitter', () => {
+  it('splits four dark lines tilted +7° with page-space quads', () => {
+    const img = makeBlock(4, 7);
+    const lines = TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, true, img.width, img.height);
+    expect(lines).toHaveLength(4);
+    for (const line of lines!) {
+      expect(line.quad).toHaveLength(4);
+      expect(Math.abs(line.angleDeg! - 7)).toBeLessThanOrEqual(3);
+      for (const [x,y] of line.quad!) expect(x >= 0 && x < img.width && y >= 0 && y < img.height).toBe(true);
+    }
+  });
+  it('splits two lines tilted -8°', () => {
+    const img = makeBlock(2, -8);
+    const lines = TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, true, img.width, img.height);
+    expect(lines).toHaveLength(2);
+    expect(Math.abs(lines![0].angleDeg! + 8)).toBeLessThanOrEqual(3);
+  });
+  it('finds two bands separated by a shallow bridge valley', () => {
+    const rows = new Int32Array(40).fill(0);
+    for (let y=2;y<17;y++) rows[y]=20;
+    rows[17]=2; rows[18]=1; rows[19]=2;
+    for (let y=20;y<36;y++) rows[y]=19;
+    expect(TiltedLineSplitter.findValleySplitRows(rows,40)).toHaveLength(2);
+  });
+  it('splits inverted white text tilted +6°', () => {
+    const img = makeBlock(2, 6, false);
+    expect(TiltedLineSplitter.splitTiltedLines(img, whole(img), 100, false, img.width, img.height)).toHaveLength(2);
+  });
+  it('does not split a single horizontal line', () => {
+    const rows = new Int32Array(44).fill(0);
+    for (let y=10;y<30;y++) rows[y]=25;
+    expect(TiltedLineSplitter.findValleySplitRows(rows,44)).toEqual([]);
+    const img = makeBlock(1,0);
+    expect(TiltedLineSplitter.splitTiltedLines(img,whole(img),100,true,img.width,img.height)).toBeNull();
+  });
+  it('merges narrow tokens with compatible tilt and rejects incompatible tilt', () => {
+    const base = { y:20,height:26,confidence:0.9,kind:'dialogue' as const };
+    const merged = PaddleDetEngine.mergeHorizontalBoxes([
+      {...base,x:10,width:14,angleDeg:-6}, {...base,x:50,width:64,angleDeg:-6}
+    ],300);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].angleDeg).toBe(-6);
+    expect(merged[0].quad).toHaveLength(4);
+    const rejected = PaddleDetEngine.mergeHorizontalBoxes([
+      {...base,x:10,width:40,angleDeg:-8}, {...base,x:55,width:60,angleDeg:8}
+    ],300);
+    expect(rejected).toHaveLength(2);
+  });
+});

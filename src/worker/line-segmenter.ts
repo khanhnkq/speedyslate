@@ -1,5 +1,6 @@
 import { BoundingBox } from '../shared/types';
 import { ImageUtils } from './image-utils';
+import { TiltedLineSplitter } from './tilted-line-splitter';
 
 /**
  * Splits a multi-line text region into per-line boxes using horizontal
@@ -110,9 +111,18 @@ export class LineSegmenter {
         }
       }
 
-      if (lines.length <= 1) {
-        return [box];
+      if (lines.length <= 1 && h >= 34) {
+        const valleyLines = TiltedLineSplitter.findValleySplitRows(textPixelsPerRow, h, 10);
+        if (valleyLines.length > 1) {
+          lines.length = 0;
+          lines.push(...valleyLines);
+        }
       }
+      if (lines.length <= 1 && h >= 42 && h <= w * 2.2) {
+        const tilted = TiltedLineSplitter.splitTiltedLines(imgData, box, otsuT, textIsDark, canvasW, canvasH);
+        if (tilted && tilted.length >= 2) return tilted;
+      }
+      if (lines.length <= 1) return [box];
 
       // 4. Find foreign solid interiors (bright-text case only): a large
       // contiguous block of text-class pixels — e.g. a WHITE bubble sitting

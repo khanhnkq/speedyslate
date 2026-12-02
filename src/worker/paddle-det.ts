@@ -135,7 +135,7 @@ export class PaddleDetEngine implements ITextDetector {
     }
 
     // Merge horizontally adjacent word boxes on the same line
-    const mergedLines = this.mergeHorizontalBoxes(scaledBoxes, originalWidth);
+    const mergedLines = PaddleDetEngine.mergeHorizontalBoxes(scaledBoxes, originalWidth);
 
     // Sort detected lines top-to-bottom for natural reading order
     return mergedLines.sort((a, b) => a.y - b.y);
@@ -147,7 +147,7 @@ export class PaddleDetEngine implements ITextDetector {
    * Merging horizontally creates complete line boxes, giving CTC models
    * the full sequence context needed for accurate text recognition.
    */
-  private mergeHorizontalBoxes(boxes: BoundingBox[], maxWidthLimit: number): BoundingBox[] {
+  public static mergeHorizontalBoxes(boxes: BoundingBox[], maxWidthLimit: number): BoundingBox[] {
     if (boxes.length <= 1) return boxes;
 
     let merged = [...boxes];
@@ -165,7 +165,9 @@ export class PaddleDetEngine implements ITextDetector {
         for (let j = i + 1; j < merged.length; j++) {
           if (used.has(j)) continue;
           const other = merged[j];
-          if (PolygonDeskew.shouldWarp(cur.angleDeg) || PolygonDeskew.shouldWarp(other.angleDeg)) {
+          const angleA = cur.angleDeg ?? 0;
+          const angleB = other.angleDeg ?? 0;
+          if (Math.abs(angleA - angleB) > 6 || Math.abs(angleA) > 18 || Math.abs(angleB) > 18) {
             continue;
           }
 
@@ -187,7 +189,9 @@ export class PaddleDetEngine implements ITextDetector {
             const rightB = other.x + other.width;
 
             const gapX = Math.max(0, Math.max(leftA, leftB) - Math.min(rightA, rightB));
-            const maxAllowedGap = Math.max(cur.height, other.height) * 0.85;
+            const maxH = Math.max(cur.height, other.height);
+            const narrowToken = Math.min(cur.width, other.width) <= maxH * 0.9;
+            const maxAllowedGap = maxH * (narrowToken ? 1.25 : 0.85);
 
             const newLeft = Math.min(leftA, leftB);
             const newRight = Math.max(rightA, rightB);
@@ -198,10 +202,17 @@ export class PaddleDetEngine implements ITextDetector {
               const newTop = Math.min(topA, topB);
               const newBot = Math.max(botA, botB);
 
-              const maxTilt =
-                Math.abs(cur.angleDeg ?? 0) >= Math.abs(other.angleDeg ?? 0)
-                  ? cur.angleDeg
-                  : other.angleDeg;
+              const avgAngle = (angleA + angleB) / 2;
+              const hasTilt = Math.abs(avgAngle) >= 5;
+              const rad = avgAngle * Math.PI / 180;
+              const cx = newLeft + mergedW / 2, cy = (newTop + newBot) / 2;
+              const hw = mergedW / 2, hh = (newBot - newTop) / 2;
+              const quad: Quad4 = [
+                [cx - hw * Math.cos(rad) + hh * Math.sin(rad), cy - hw * Math.sin(rad) - hh * Math.cos(rad)],
+                [cx + hw * Math.cos(rad) + hh * Math.sin(rad), cy + hw * Math.sin(rad) - hh * Math.cos(rad)],
+                [cx + hw * Math.cos(rad) - hh * Math.sin(rad), cy + hw * Math.sin(rad) + hh * Math.cos(rad)],
+                [cx - hw * Math.cos(rad) - hh * Math.sin(rad), cy - hw * Math.sin(rad) + hh * Math.cos(rad)]
+              ];
 
               cur = {
                 x: newLeft,
@@ -210,7 +221,7 @@ export class PaddleDetEngine implements ITextDetector {
                 height: newBot - newTop,
                 confidence: Math.max(cur.confidence || 0, other.confidence || 0),
                 kind: cur.kind ?? other.kind,
-                ...(maxTilt !== undefined ? { angleDeg: maxTilt } : {})
+                ...(hasTilt ? { angleDeg: avgAngle, quad } : {})
               };
 
               used.add(j);

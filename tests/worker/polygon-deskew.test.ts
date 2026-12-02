@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PolygonDeskew } from '../../src/worker/polygon-deskew';
 
 describe('PolygonDeskew', () => {
-  it('recovers ~30° tilt angle on rotated rectangle points and gates shouldWarp at >= 4°', () => {
+  it('recovers ~30° tilt angle and gates shouldWarp at 5°', () => {
     const rad = (30 * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
@@ -15,7 +15,8 @@ describe('PolygonDeskew', () => {
     const { quad, angleDeg } = PolygonDeskew.minAreaQuad(pts);
     expect(Math.abs(Math.abs(angleDeg) - 30)).toBeLessThan(2.5);
     expect(PolygonDeskew.shouldWarp(angleDeg)).toBe(true);
-    expect(PolygonDeskew.shouldWarp(2.1)).toBe(false);
+    expect(PolygonDeskew.shouldWarp(4.9)).toBe(false);
+    expect(PolygonDeskew.shouldWarp(5)).toBe(true);
     expect(PolygonDeskew.pointInQuad(100, 100, quad)).toBe(true);
     expect(PolygonDeskew.pointInQuad(10, 10, quad)).toBe(false);
   });

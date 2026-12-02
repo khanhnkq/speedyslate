@@ -71,8 +71,8 @@ export function evaluateResults(pages, presetId = 'ppocr-v6-multilingual') {
   const p6Region = p6 ? linesOf(p6).filter((item) => inRegion(item, 5900, 6100)) : [];
   const leftText = p6Region.filter((item) => center(item).x < 320).map(textOf).join(' ').toUpperCase();
   const rightText = p6Region.filter((item) => center(item).x >= 320).map(textOf).join(' ').toUpperCase();
-  const digitNoise = p6 ? linesOf(p6).some((item) => center(item).x < 100 && center(item).y >= 5900 && center(item).y <= 6000 && /^\s*3\s*$/.test(textOf(item))) : false;
-  const malformedRight = /m\s*s\s*it\s*y\s*ti\s*dint/i.test(rightText);
+  const digitNoise = p6 ? linesOf(p6).some((item) => center(item).x < 100 && center(item).y >= 5900 && center(item).y <= 6100 && /^\s*3\s*$/.test(textOf(item))) : false;
+  const malformedRight = /m\s*s\s*it\s*y\s*ti\s*dint/i.test(p6Region.map(textOf).join(' '));
   check(checks, 'page-6-separated-dialogue', Boolean(p6 && hasAll(leftText, "IT'S", 'VERY CUTE') && hasAll(rightText, 'SORRY', 'MEAN IT THAT WAY') && !malformedRight && !digitNoise), p6 ? `left: ${leftText || '(empty)'}; right: ${rightText || '(empty)'}; malformed phrase: ${malformedRight}; standalone 3: ${digitNoise}` : 'page-6 missing');
 
   const p9 = pageByNumber(pages, 9);

@@ -64,12 +64,15 @@ describe('evaluateResults', () => {
   it('fails flat patches with missing or invalid ring telemetry', () => {
     expectCheckFailure((pages) => { pages[0].bubbles[0].patchKinds = ['flat']; pages[0].bubbles[0].patchRingOutliers = [null]; }, 'flatOnTexturedCount');
     expectCheckFailure((pages) => { pages[0].bubbles[0].patchKinds = ['flat']; pages[0].bubbles[0].patchRingOutliers = [Number.NaN]; }, 'flatOnTexturedCount');
+    expectCheckFailure((pages) => { pages[0].bubbles[0].patchKinds = ['flat']; delete (pages[0].bubbles[0] as { patchRingOutliers?: number[] }).patchRingOutliers; }, 'flatOnTexturedCount');
   });
 
   it('fails empty, missing, and partial page timings', () => {
     expect(evaluateResults([]).checks.find((item) => item.name === 'perfBudget')?.passed).toBe(false);
     expectCheckFailure((pages) => { delete (pages[0] as { timings?: unknown }).timings; }, 'perfBudget');
     expectCheckFailure((pages) => { pages[0].timings = { detMs: 5000 } as { detMs: number; recMs: number }; }, 'perfBudget');
+    expectCheckFailure((pages) => { pages[0].timings = {}; }, 'perfBudget');
+    expectCheckFailure((pages) => { pages[0].timings = { recMs: 500 } as { detMs: number; recMs: number }; }, 'perfBudget');
   });
 
   it('rejects NT anywhere in page-3 target text and Sorry/AD outside its band', () => {
@@ -78,12 +81,18 @@ describe('evaluateResults', () => {
   });
 
   it('rejects malformed page-6 OCR and standalone sweat-drop digits', () => {
-    expectCheckFailure((pages) => { pages[5].rawLines.push({ text: 'M S IT Y TI DINT', conf: 0.6, box: { x: 380, y: 5950, width: 180, height: 30 } }); }, 'page-6-separated-dialogue');
+    expectCheckFailure((pages) => { pages[5].rawLines.push({ text: 'M S IT Y TI DINT', conf: 0.6, box: { x: 120, y: 5980, width: 180, height: 30 } }); }, 'page-6-separated-dialogue');
     expectCheckFailure((pages) => { pages[5].rawLines.push({ text: '3', conf: 0.9, box: { x: 20, y: 5910, width: 20, height: 20 } }); }, 'page-6-separated-dialogue');
+    expectCheckFailure((pages) => { pages[5].rawLines.push({ text: '3', conf: 0.9, box: { x: 46, y: 6040, width: 20, height: 20 } }); }, 'page-6-separated-dialogue');
   });
 
-  it.each(['한', 'あ', '一'])('rejects page-9 script noise in the OH/MAMOOMAM bubble band: %s', (script) => {
+  it.each(['한', 'あ', '一', '\u3400', '\u30A2'])('rejects page-9 script noise in the OH/MAMOOMAM bubble band: %s', (script) => {
     expectCheckFailure((pages) => { pages[8].bubbles.push({ originalText: `${script} MAMOOMAM`, box: { x: 40, y: 7200, width: 180, height: 30 } }); }, 'page-9-cjk-artifact');
+  });
+
+  it('rejects missing page-9 bubble text and missing handwritten phrase', () => {
+    expectCheckFailure((pages) => { pages[8].bubbles = pages[8].bubbles.filter((bubble) => !String(bubble.originalText ?? '').includes('MAMOOMAM')); }, 'page-9-cjk-artifact');
+    expectCheckFailure((pages) => { pages[8].rawLines = pages[8].rawLines.filter((line) => !line.text.includes('MASCOT COSTUME')); }, 'page-9-handwritten');
   });
 
   it('rejects malformed page-9 handwritten OCR despite a separate clean phrase', () => {
@@ -98,6 +107,10 @@ describe('evaluateResults', () => {
 
   it('rejects page-2 MEMEACH concatenation', () => {
     expectCheckFailure((pages) => { pages[1].rawLines.push({ text: 'MEMEACHOMTNEATEAYHEIR', conf: 0.6, box: { x: 20, y: 5200, width: 220, height: 30 } }); }, 'page-2-team-members');
+  });
+
+  it('rejects low-confidence Korean SFX in the page-10 band', () => {
+    expectCheckFailure((pages) => { pages[9].rawLines.push({ text: '어색', conf: 0.55, box: { x: 20, y: 1100, width: 40, height: 20 } }); }, 'page-10-korean-sfx');
   });
 
   it('rejects page-10 o-y hallucination in the narrowed band', () => {

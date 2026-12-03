@@ -2,13 +2,14 @@ import { BoundingBox } from '../shared/types';
 import { PagePixelBuffer } from './bubble-wall-detector';
 
 export function effectiveLineHeight(box: BoundingBox): number {
+  if (box.height <= 0) return 0;
   if (box.quad && box.quad.length === 4) {
     const h = Math.hypot(
       box.quad[3][0] - box.quad[0][0],
       box.quad[3][1] - box.quad[0][1]
     );
     if (Number.isFinite(h) && h > 0) {
-      return Math.max(6, Math.min(box.height, h));
+      return Math.min(box.height, Math.max(Math.min(6, box.height), h));
     }
   }
   return box.height;
@@ -71,6 +72,7 @@ export function hasRimStraddleSeparation(
   topBox: BoundingBox,
   botBox: BoundingBox
 ): boolean {
+  [topBox, botBox] = topBox.y <= botBox.y ? [topBox, botBox] : [botBox, topBox];
   const topH = effectiveLineHeight(topBox);
   const botH = effectiveLineHeight(botBox);
   const tallMismatch = botH >= topH * 1.45 || topH >= botH * 1.45;

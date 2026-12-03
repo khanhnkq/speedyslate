@@ -40,6 +40,17 @@ function tiltedBox(x: number, y: number, width: number, height = 45): BoundingBo
 }
 
 describe('Phase 3 Task 2 — tilted grouping', () => {
+  it('never lets effective height exceed a sub-6px box', () => {
+    const box: BoundingBox = {
+      x: 10,
+      y: 10,
+      width: 40,
+      height: 4,
+      quad: [[10, 10], [50, 10], [50, 13.5], [10, 13.5]]
+    };
+    expect(effectiveLineHeight(box)).toBe(4);
+  });
+
   it('groups four 20px true-height tilted lines despite inflated AABBs', () => {
     const texts = ['THE USERS WILL', 'BE DISAPPOINTED', 'IF YOU DONT COME', 'AFTER GIVING SUCH'];
     const items = texts.map((text, i) => item(text, tiltedBox(100, 50 + i * 20, 220, 42 + i)));
@@ -95,6 +106,7 @@ describe('Phase 3 Task 2 — rim straddle separation', () => {
     }
 
     expect(hasRimStraddleSeparation(rim, top, bottom)).toBe(true);
+    expect(hasRimStraddleSeparation(rim, bottom, top)).toBe(true);
     const out = BubbleAggregator.aggregateDialogues([
       item('CUTE, SOOHYUN.', top),
       item('Mamoomam dolls~', bottom)

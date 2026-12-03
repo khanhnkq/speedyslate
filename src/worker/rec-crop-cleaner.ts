@@ -57,6 +57,30 @@ interface OtsuResult {
   hist: Int32Array;
 }
 
+function buildMaskIntegral(lumas: Uint8Array, width: number, height: number, threshold: number, atLeast: boolean): Int32Array {
+  const stride = width + 1;
+  const integral = new Int32Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let rowSum = 0;
+    for (let x = 0; x < width; x++) {
+      const value = lumas[y * width + x];
+      rowSum += atLeast ? Number(value >= threshold) : Number(value <= threshold);
+      integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + rowSum;
+    }
+  }
+  return integral;
+}
+
+function hasInRadius(integral: Int32Array, width: number, height: number, x: number, y: number, radius: number): boolean {
+  const stride = width + 1;
+  const left = Math.max(0, x - radius);
+  const right = Math.min(width, x + radius + 1);
+  const top = Math.max(0, y - radius);
+  const bottom = Math.min(height, y + radius + 1);
+  return integral[bottom * stride + right] - integral[top * stride + right] -
+    integral[bottom * stride + left] + integral[top * stride + left] > 0;
+}
+
 /**
  * Pure pixel-level helpers for preparing OCR recognition crops:
  * Otsu background/ink separation, horizontal/vertical ink-bound tightening,
@@ -336,7 +360,7 @@ export class RecCropCleaner {
     if (bgCount === 0) return;
 
     const bgLumaStd = Math.sqrt(Math.max(0, lSq / bgCount - (lSum / bgCount) ** 2));
-    if (bgLumaStd > 30 && this.isDarkInkInWhiteHalo(img, lumas)) return;
+    if (this.isDarkInkInWhiteHalo(img, lumas)) return;
     if (minority < total * 0.02 || minority > total * 0.45) return;
     if (bgLumaStd <= 30) return;
 
@@ -394,44 +418,32 @@ export class RecCropCleaner {
     const ringMedian = ring.length % 2 ? ring[mid] : (ring[mid - 1] + ring[mid]) / 2;
     if (ringMedian >= 190) return false;
 
+    const halo210 = buildMaskIntegral(lumas, w, h, 210, true);
     let darkNearHalo = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (lumas[y * w + x] > 70) continue;
-        let nearHalo = false;
-        for (let dy = -4; dy <= 4 && !nearHalo; dy++) {
-          for (let dx = -4; dx <= 4; dx++) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx >= 0 && nx < w && ny >= 0 && ny < h && lumas[ny * w + nx] >= 210) {
-              nearHalo = true;
-              break;
-            }
-          }
-        }
-        if (nearHalo) darkNearHalo++;
+        if (lumas[y * w + x] <= 70 && hasInRadius(halo210, w, h, x, y, 4)) darkNearHalo++;
       }
     }
     if (darkNearHalo < darkCoreCount * 0.45) return false;
 
+    const halo205 = buildMaskIntegral(lumas, w, h, 205, true);
     const keep = new Uint8Array(total);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
         if (lumas[i] > 85) continue;
-        let nearHalo = false;
         let darkNeighbors = 0;
-        for (let dy = -4; dy <= 4; dy++) {
-          for (let dx = -4; dx <= 4; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
             const nx = x + dx;
             const ny = y + dy;
             if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-            const neighbor = lumas[ny * w + nx];
-            if (neighbor >= 205) nearHalo = true;
-            if ((dx || dy) && neighbor <= 85 && Math.abs(dx) <= 1 && Math.abs(dy) <= 1) darkNeighbors++;
+            if (lumas[ny * w + nx] <= 85) darkNeighbors++;
           }
         }
-        if (nearHalo && darkNeighbors > 0) keep[i] = 1;
+        if (darkNeighbors && hasInRadius(halo205, w, h, x, y, 4)) keep[i] = 1;
       }
     }
 

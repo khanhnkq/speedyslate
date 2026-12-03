@@ -210,21 +210,17 @@ export class PaddleRecEngine {
       nativeCtx = nativeCanvas.getContext('2d');
       if (!nativeCtx) return null;
       nativeData = new ImageData(new Uint8ClampedArray(padded.data), padded.width, padded.height);
-      for (let y = 0; y < synthPadT; y++) {
+      const synthBg = synthPadT || synthPadB ? ColorSampler.analyzeRegion(nativeData).bgHex : '#ffffff';
+      const synthR = parseInt(synthBg.slice(1, 3), 16);
+      const synthG = parseInt(synthBg.slice(3, 5), 16);
+      const synthB = parseInt(synthBg.slice(5, 7), 16);
+      for (let y = 0; y < nativeData.height; y++) {
+        if (y >= synthPadT && y < nativeData.height - synthPadB) continue;
         for (let x = 0; x < nativeData.width; x++) {
           const p = (y * nativeData.width + x) * 4;
-          nativeData.data[p] = 255;
-          nativeData.data[p + 1] = 255;
-          nativeData.data[p + 2] = 255;
-          nativeData.data[p + 3] = 255;
-        }
-      }
-      for (let y = nativeData.height - synthPadB; y < nativeData.height; y++) {
-        for (let x = 0; x < nativeData.width; x++) {
-          const p = (y * nativeData.width + x) * 4;
-          nativeData.data[p] = 255;
-          nativeData.data[p + 1] = 255;
-          nativeData.data[p + 2] = 255;
+          nativeData.data[p] = synthR;
+          nativeData.data[p + 1] = synthG;
+          nativeData.data[p + 2] = synthB;
           nativeData.data[p + 3] = 255;
         }
       }

@@ -70,6 +70,40 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     }
   });
 
+  it('extracts dark ink from a low-variance dark coat while preserving plain white bubble text', () => {
+    const width = 40;
+    const height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) setGray(data, width, i % width, Math.floor(i / width), 45);
+    for (let y = 5; y <= 18; y++) {
+      for (let x = 5; x <= 34; x++) setGray(data, width, x, y, 250);
+    }
+    for (let y = 8; y <= 15; y++) {
+      for (let x = 15; x <= 18; x++) setGray(data, width, x, y, 20);
+    }
+    const crop = { data, width, height };
+    expect(RecCropCleaner.measureBgLumaStd(crop)).toBeLessThan(20);
+
+    RecCropCleaner.cleanCropToMask(crop);
+
+    expect(crop.data[(10 * width + 15) * 4]).toBe(20);
+    expect(crop.data[0]).toBe(255);
+    expect(ColorSampler.analyzeRegion(crop).isDark).toBe(false);
+
+    const bubbleWidth = 32;
+    const bubbleHeight = 20;
+    const bubble = new Uint8ClampedArray(bubbleWidth * bubbleHeight * 4);
+    for (let i = 0; i < bubbleWidth * bubbleHeight; i++) {
+      setGray(bubble, bubbleWidth, i % bubbleWidth, Math.floor(i / bubbleWidth), 45);
+    }
+    for (let y = 7; y <= 12; y++) {
+      for (let x = 12; x <= 20; x++) setGray(bubble, bubbleWidth, x, y, 245);
+    }
+    const before = new Uint8ClampedArray(bubble);
+    RecCropCleaner.cleanCropToMask({ data: bubble, width: bubbleWidth, height: bubbleHeight });
+    expect(bubble).toEqual(before);
+  });
+
   it('preserves white text on a uniform dark bubble', () => {
     const width = 32;
     const height = 20;
@@ -150,7 +184,7 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     ], 300)).toEqual(isolated);
   });
 
-  it('reads only between sibling midpoints and adds clean white padding', async () => {
+  it('reads only between sibling midpoints and fills synthetic padding with local paper color', async () => {
     const originalOffscreen = globalThis.OffscreenCanvas;
     const originalImageData = globalThis.ImageData;
     const reads: Array<{ y: number; height: number }> = [];
@@ -214,9 +248,9 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
       expect(target).toMatchObject({ y: 99, height: 12 });
       const padded = cropPuts[1]!;
       expect(padded.height).toBe(18);
-      expect(padded.data[0]).toBe(255);
+      expect(padded.data[0]).toBe(150);
       expect(padded.data[3 * padded.width * 4]).toBe(150);
-      expect(padded.data[(padded.height - 1) * padded.width * 4]).toBe(255);
+      expect(padded.data[(padded.height - 1) * padded.width * 4]).toBe(150);
     } finally {
       globalThis.OffscreenCanvas = originalOffscreen;
       globalThis.ImageData = originalImageData;

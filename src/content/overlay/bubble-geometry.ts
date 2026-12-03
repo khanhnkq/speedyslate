@@ -42,10 +42,10 @@ export class BubbleGeometry {
     natW: number,
     natH: number
   ): { leftPct: number; topPct: number; widthPct: number; heightPct: number } {
-    const minMarginX = Math.min(0.5, (2 / natW) * 100);
-    const minMarginY = Math.min(0.5, (2 / natH) * 100);
-    const minSizeX = Math.min(1, (12 / natW) * 100);
-    const minSizeY = Math.min(1, (12 / natH) * 100);
+    const minMarginX = Math.min(0.5, (5 / natW) * 100);
+    const minMarginY = Math.min(0.5, (5 / natH) * 100);
+    const minSizeX = Math.min(1, (10 / natW) * 100);
+    const minSizeY = Math.min(1, (10 / natH) * 100);
     const minCx = minMarginX + minSizeX / 2;
     const maxCx = 100 - minCx;
     const minCy = minMarginY + minSizeY / 2;
@@ -138,7 +138,7 @@ export class BubbleGeometry {
       heightPct = (item.box.height / natH) * 100;
     }
 
-    const minMarginY = Math.min(0.5, (2 / natH) * 100);
+    const minMarginY = Math.min(0.5, (5 / natH) * 100);
     const cappedBefore = this.clampHeightPreservingCenter(topPct, heightPct, maxAllowedHeightPct, minMarginY);
     topPct = cappedBefore.topPct;
     heightPct = cappedBefore.heightPct;

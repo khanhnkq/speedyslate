@@ -26,6 +26,23 @@ function extract(kind: 'hex' | 'diamond') {
   const text = kind === 'hex' ? { x: 140, y: 86, width: 80, height: 28 } : { x: 145, y: 86, width: 70, height: 28 };
   return BubbleChamberExtractor.extractChamber({ data: drawPolygon(kind), width: 360, height: 200 }, 0, 0, text);
 }
+function polygonInteriorWidth(kind: 'hex' | 'diamond', y: number): number {
+  const points = kind === 'hex' ? [[180,20],[300,60],[300,140],[180,180],[60,140],[60,60]] : [[180,20],[330,100],[180,180],[30,100]];
+  const xs: number[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const [x1, y1] = points[i], [x2, y2] = points[(i + 1) % points.length];
+    if ((y1 <= y && y < y2) || (y2 <= y && y < y1)) xs.push(x1 + (y - y1) * (x2 - x1) / (y2 - y1));
+  }
+  return Math.max(...xs) - Math.min(...xs);
+}
+function expectPolygonFit(kind: 'hex' | 'diamond', safe: { x: number; y: number; width: number; height: number }, lines: string[], fontSize: number) {
+  const padY = 2, lineH = fontSize * 1.26, innerH = Math.max(12, safe.height - padY * 2);
+  const startY = safe.y + padY + (innerH - lines.length * lineH) / 2;
+  lines.forEach((line, idx) => {
+    const yTop = startY + idx * lineH, yMid = yTop + lineH * 0.5, yBot = yTop + lineH;
+    for (const y of [yTop, yMid, yBot]) expect(measure(line, fontSize)).toBeLessThanOrEqual(polygonInteriorWidth(kind, y) - 8);
+  });
+}
 
 describe('real chamber shape fitting', () => {
   it('trims hexagon vertices and fits each wrapped line to its conservative profile', () => {
@@ -39,11 +56,7 @@ describe('real chamber shape fitting', () => {
     const fit = TextAutoFitter.fitScaledDialogue(chamber!.safeTextBox!.width, chamber!.safeTextBox!.height,
       'Each of the team members maintains their own individuality.', { widthProfile: chamber!.widthProfile, measureWidth: measure });
     expect(fit.lines.length).toBeGreaterThan(1);
-    fit.lines.forEach((line, i) => {
-      const frac = (i + 0.5) / fit.lines.length;
-      const bin = Math.min(11, Math.floor(frac * 12));
-      expect(measure(line, fit.fontSize)).toBeLessThanOrEqual(chamber!.safeTextBox!.width * chamber!.widthProfile![bin] - 8);
-    });
+    expectPolygonFit('hex', chamber!.safeTextBox!, fit.lines, fit.fontSize);
   });
 
   it('uses the measured diamond silhouette for safe wraps', () => {
@@ -52,8 +65,15 @@ describe('real chamber shape fitting', () => {
     expect(chamber!.widthProfile).toHaveLength(12);
     const fit = TextAutoFitter.fitDialogue(chamber!.safeTextBox!.width, chamber!.safeTextBox!.height,
       'A diamond has narrow walls near its top and bottom.', { widthProfile: chamber!.widthProfile, measureWidth: measure });
-    fit.lines.forEach((line, i) => expect(measure(line, fit.fontSize)).toBeLessThanOrEqual(
-      (chamber!.safeTextBox!.width - 4) * chamber!.widthProfile![Math.min(11, Math.floor(((i + 0.5) / fit.lines.length) * 12))]));
+    expectPolygonFit('diamond', chamber!.safeTextBox!, fit.lines, fit.fontSize);
+  });
+
+  it('splits unbreakable words to fit every shaped chord', () => {
+    const widthProfile = Array(12).fill(0.2);
+    const fit = TextAutoFitter.fitDialogue(100, 100, 'supercalifragilisticexpialidocious', { widthProfile, measureWidth: measure });
+    const limit = (100 - 4) * 0.2 + 0.5;
+    expect(fit.lines.length).toBeGreaterThan(1);
+    fit.lines.forEach((line) => expect(measure(line, fit.fontSize)).toBeLessThanOrEqual(limit));
   });
 
   it('tightens elliptical fallback chords at top and bottom', () => {
@@ -63,6 +83,8 @@ describe('real chamber shape fitting', () => {
     const top = measure(fit.lines[0], fit.fontSize);
     const middle = measure(fit.lines[Math.floor(fit.lines.length / 2)], fit.fontSize);
     const bottom = measure(fit.lines[fit.lines.length - 1], fit.fontSize);
+    expect(top).toBeLessThan(middle * 0.92);
+    expect(bottom).toBeLessThan(middle * 0.92);
     expect(top).toBeLessThan(middle * 0.55);
     expect(bottom).toBeLessThan(middle * 0.55);
   });

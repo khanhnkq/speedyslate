@@ -158,6 +158,20 @@ export class TextAutoFitter {
     const capFs = opts?.maxFontPx ?? 26;
     const maxFs = Math.min(capFs, Math.max(minFs, Math.floor(availH / (useShape ? 1.9 : 1.75))));
 
+    const lineWidthLimit = (lineIdx: number, totalLines: number, lineH: number): number => {
+      if (!useShape) return availW;
+      const startY = (availH - totalLines * lineH) * 0.5;
+      const topFrac = Math.max(0, Math.min(1, (startY + lineIdx * lineH) / availH));
+      const botFrac = Math.max(0, Math.min(1, (startY + (lineIdx + 1) * lineH) / availH));
+      const midFrac = (topFrac + botFrac) * 0.5;
+      if (opts?.widthProfile?.length) {
+        return availW * Math.min(this.sampleProfileWidth(opts.widthProfile, topFrac),
+          this.sampleProfileWidth(opts.widthProfile, midFrac), this.sampleProfileWidth(opts.widthProfile, botFrac));
+      }
+      const ellipseAt = (frac: number) => Math.sqrt(Math.max(0.08, 1 - (2 * frac - 1) ** 2 * 0.92));
+      return availW * Math.max(0.32, Math.min(ellipseAt(topFrac), ellipseAt(midFrac), ellipseAt(botFrac)));
+    };
+
     for (let fs = maxFs; fs >= minFs; fs -= 0.5) {
       const lineH = fs * lineHeightRatio;
       const maxLines = Math.max(1, Math.floor((availH + 1) / lineH));
@@ -173,39 +187,40 @@ export class TextAutoFitter {
       for (let targetN = 1; targetN <= maxLines; targetN++) {
         const blockH = targetN * lineH;
         if (blockH > availH + 1) break;
-        const startY = (availH - blockH) * 0.5;
-        const chordAt = (lineIdx: number): number => {
-          if (lineIdx >= targetN) return 0;
-          const topFrac = Math.max(0, Math.min(1, (startY + lineIdx * lineH) / availH));
-          const botFrac = Math.max(0, Math.min(1, (startY + (lineIdx + 1) * lineH) / availH));
-          const midFrac = (topFrac + botFrac) * 0.5;
-          if (opts?.widthProfile?.length) {
-            const factor = Math.min(this.sampleProfileWidth(opts.widthProfile, topFrac),
-              this.sampleProfileWidth(opts.widthProfile, midFrac), this.sampleProfileWidth(opts.widthProfile, botFrac));
-            return availW * factor;
-          }
-          const ellipseAt = (frac: number) => Math.sqrt(Math.max(0.08, 1 - (2 * frac - 1) ** 2 * 0.92));
-          return availW * Math.max(0.32, Math.min(ellipseAt(topFrac), ellipseAt(botFrac)));
-        };
-        const lines = this.wrapGreedy(words, fs, chordAt, measure);
+        const lines = this.wrapGreedy(words, fs, (lineIdx) => lineWidthLimit(lineIdx, targetN, lineH), measure);
         if (lines && lines.length === targetN) {
           return { fontSize: Number(fs.toFixed(1)), lines };
         }
       }
     }
 
-    const fallbackLines = this.wrapGreedy(words, minFs, (lineIdx) => {
-      if (!useShape) return availW;
-      const totalLines = Math.max(1, Math.min(Math.floor((availH + 1) / (minFs * lineHeightRatio)), words.length));
-      const lineH = minFs * lineHeightRatio;
-      const startY = (availH - totalLines * lineH) * 0.5;
-      const top = Math.max(0, Math.min(1, (startY + lineIdx * lineH) / availH));
-      const bot = Math.max(0, Math.min(1, (startY + (lineIdx + 1) * lineH) / availH));
-      if (opts?.widthProfile?.length) return availW * Math.min(this.sampleProfileWidth(opts.widthProfile, top), this.sampleProfileWidth(opts.widthProfile, bot));
-      const ellipseAt = (frac: number) => Math.sqrt(Math.max(0.08, 1 - (2 * frac - 1) ** 2 * 0.92));
-      return availW * Math.max(0.32, Math.min(ellipseAt(top), ellipseAt(bot)));
-    }, measure) || this.wrapGreedy(words, minFs, () => availW, measure, true) || [trimmed];
-    return { fontSize: minFs, lines: fallbackLines };
+    for (let fs = minFs - 0.5; fs >= 5.5; fs -= 0.5) {
+      const lineH = fs * lineHeightRatio;
+      const totalLines = Math.max(1, Math.min(Math.floor((availH + 1) / lineH), words.length));
+      const lines = this.wrapGreedy(words, fs, (idx) => lineWidthLimit(idx, totalLines, lineH), measure);
+      if (lines && lines.length === totalLines) return { fontSize: Number(fs.toFixed(1)), lines };
+    }
+
+    const fs = 5.5;
+    const lineH = fs * lineHeightRatio;
+    const maxLines = Math.max(1, Math.floor((availH + 1) / lineH));
+    for (let totalLines = 1; totalLines <= maxLines; totalLines++) {
+      const tightest = Math.min(...Array.from({ length: totalLines }, (_, i) => lineWidthLimit(i, totalLines, lineH)));
+      const chunks: string[] = [];
+      for (const word of words) {
+        let chunk = '';
+        for (const char of word) {
+          if (chunk && measure(chunk + char, fs) > tightest) { chunks.push(chunk); chunk = ''; }
+          chunk += char;
+        }
+        if (chunk) chunks.push(chunk);
+      }
+      const lines = this.wrapGreedy(chunks, fs, (idx) => lineWidthLimit(idx, totalLines, lineH), measure);
+      if (lines && lines.length === totalLines && lines.every((line, idx) => measure(line, fs) <= lineWidthLimit(idx, totalLines, lineH))) {
+        return { fontSize: fs, lines };
+      }
+    }
+    return { fontSize: fs, lines: [trimmed] };
   }
 
   private static wrapGreedy(

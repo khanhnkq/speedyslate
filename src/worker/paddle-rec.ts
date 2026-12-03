@@ -5,7 +5,7 @@ import { ColorSampler } from './color-sampler';
 import { VerticalText } from './vertical-text';
 import { RecBatcher } from './rec-batcher';
 import { PolygonDeskew, Quad4 } from './polygon-deskew';
-import { RecCropCleaner } from './rec-crop-cleaner';
+import { computeClampedVerticalCrop, RecCropCleaner } from './rec-crop-cleaner';
 
 interface PreparedCrop {
   index: number;
@@ -69,7 +69,7 @@ export class PaddleRecEngine {
 
     const prepared: PreparedCrop[] = [];
     for (let i = 0; i < boxes.length; i++) {
-      const crop = this.prepareCrop(sourceCanvas, ctx, boxes[i], i);
+      const crop = this.prepareCrop(sourceCanvas, ctx, boxes[i], i, boxes);
       if (crop) prepared.push(crop);
     }
 
@@ -123,7 +123,8 @@ export class PaddleRecEngine {
     sourceCanvas: OffscreenCanvas,
     sourceCtx: OffscreenCanvasRenderingContext2D,
     box: BoundingBox,
-    index: number
+    index: number,
+    boxes: BoundingBox[]
   ): PreparedCrop | null {
     const isVertical = VerticalText.isVerticalCandidate(box, this.isCjkModel);
     const willWarp = Boolean(box.quad && box.quad.length === 4 && PolygonDeskew.shouldWarp(box.angleDeg));
@@ -167,10 +168,27 @@ export class PaddleRecEngine {
     const extraBottom = clippedTop && !clippedBottom && bh0 < 16 ? Math.max(padY, Math.min(7, 20 - bh0 - Math.min(3, padY))) : padY;
     const extraTop = clippedBottom && !clippedTop && bh0 < 16 ? Math.max(padY, Math.min(7, 20 - bh0 - Math.min(3, padY))) : padY;
 
+    let readTop = Math.max(0, by - extraTop);
+    let readBot = Math.min(sourceCanvas.height, by + bh0 + extraBottom);
+    let synthPadT = 0;
+    let synthPadB = 0;
+    if (!isVertical && !willWarp) {
+      const clamped = computeClampedVerticalCrop(
+        { x: bx, y: by, width: bw0, height: bh0, angleDeg: box.angleDeg },
+        Math.max(padY, extraTop, extraBottom),
+        boxes,
+        sourceCanvas.height
+      );
+      readTop = clamped.readTop;
+      readBot = clamped.readBot;
+      synthPadT = clippedTop ? 0 : clamped.synthPadT;
+      synthPadB = clippedBottom ? 0 : clamped.synthPadB;
+    }
+
     const srcX = Math.max(0, bx - padX);
-    const srcY = Math.max(0, by - extraTop);
+    const srcY = readTop;
     const srcW = Math.max(1, Math.min(sourceCanvas.width - srcX, bx + bw0 + padX - srcX));
-    const srcH = Math.max(1, Math.min(sourceCanvas.height - srcY, by + bh0 + extraBottom - srcY));
+    const srcH = Math.max(1, readBot - srcY);
 
     // 3. Build the native-res crop, extend any page-edge-clipped sides with
     // clamped edge pixels, deskew if tilted, and clean textured backgrounds.
@@ -184,12 +202,32 @@ export class PaddleRecEngine {
     const edgePadR = bx + bw0 >= sourceCanvas.width ? padX : 0;
     const edgePadT = clippedTop && bh0 < 20 ? Math.min(3, padY) : 0;
     const edgePadB = clippedBottom && bh0 < 20 ? Math.min(3, padY) : 0;
-    if (!willWarp && (edgePadL > 0 || edgePadR > 0 || edgePadT > 0 || edgePadB > 0)) {
-      const padded = RecCropCleaner.padClippedImageData(nativeData, edgePadL, edgePadT, edgePadR, edgePadB);
+    const padT = Math.max(edgePadT, synthPadT);
+    const padB = Math.max(edgePadB, synthPadB);
+    if (!willWarp && (edgePadL > 0 || edgePadR > 0 || padT > 0 || padB > 0)) {
+      const padded = RecCropCleaner.padClippedImageData(nativeData, edgePadL, padT, edgePadR, padB);
       nativeCanvas = new OffscreenCanvas(padded.width, padded.height);
       nativeCtx = nativeCanvas.getContext('2d');
       if (!nativeCtx) return null;
       nativeData = new ImageData(new Uint8ClampedArray(padded.data), padded.width, padded.height);
+      for (let y = 0; y < synthPadT; y++) {
+        for (let x = 0; x < nativeData.width; x++) {
+          const p = (y * nativeData.width + x) * 4;
+          nativeData.data[p] = 255;
+          nativeData.data[p + 1] = 255;
+          nativeData.data[p + 2] = 255;
+          nativeData.data[p + 3] = 255;
+        }
+      }
+      for (let y = nativeData.height - synthPadB; y < nativeData.height; y++) {
+        for (let x = 0; x < nativeData.width; x++) {
+          const p = (y * nativeData.width + x) * 4;
+          nativeData.data[p] = 255;
+          nativeData.data[p + 1] = 255;
+          nativeData.data[p + 2] = 255;
+          nativeData.data[p + 3] = 255;
+        }
+      }
       nativeCtx.putImageData(nativeData, 0, 0);
     }
 

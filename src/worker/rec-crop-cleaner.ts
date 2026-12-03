@@ -1,10 +1,52 @@
 import { PixelRegion } from './color-sampler';
+import { BoundingBox } from '../shared/types';
 
 export interface InkBounds {
   minX: number;
   maxX: number;
   minY: number;
   maxY: number;
+}
+
+export function computeClampedVerticalCrop(
+  box: BoundingBox,
+  padY: number,
+  boxes: readonly BoundingBox[],
+  canvasHeight: number
+): { readTop: number; readBot: number; synthPadT: number; synthPadB: number } {
+  const { y: by, height: bh0 } = box;
+  const isHorizontal = box.width >= bh0 && Math.abs(box.angleDeg ?? 0) < 5;
+  const desiredPadY = isHorizontal && bh0 <= 14 ? Math.max(padY, 4) : padY;
+  let nearestAbove = -Infinity;
+  let nearestBelow = Infinity;
+
+  for (const other of boxes) {
+    if (
+      other === box ||
+      (other.x === box.x && other.y === box.y && other.width === box.width && other.height === box.height) ||
+      Math.abs(other.angleDeg ?? 0) >= 5
+    ) continue;
+    const xOverlap = Math.max(0, Math.min(box.x + box.width, other.x + other.width) - Math.max(box.x, other.x));
+    if (xOverlap < Math.min(box.width, other.width) * 0.25) continue;
+
+    const otherBottom = other.y + other.height;
+    if (otherBottom <= by + 2 && otherBottom > nearestAbove) nearestAbove = otherBottom;
+    if (other.y >= by + bh0 - 2 && other.y < nearestBelow) nearestBelow = other.y;
+  }
+
+  const readTop = Math.max(0, nearestAbove > -Infinity
+    ? Math.max(by - desiredPadY, Math.floor((nearestAbove + by) / 2))
+    : by - desiredPadY);
+  const readBot = Math.min(canvasHeight, nearestBelow < Infinity
+    ? Math.min(by + bh0 + desiredPadY, Math.ceil((by + bh0 + nearestBelow) / 2))
+    : by + bh0 + desiredPadY);
+
+  return {
+    readTop,
+    readBot,
+    synthPadT: Math.max(0, desiredPadY - (by - readTop)),
+    synthPadB: Math.max(0, desiredPadY - (readBot - (by + bh0)))
+  };
 }
 
 interface OtsuResult {
@@ -273,7 +315,6 @@ export class RecCropCleaner {
     for (let t = 0; t <= otsuT; t++) below += hist[t];
     if (otsuT < 20 || otsuT > 235) return;
     const minority = Math.min(below, total - below);
-    if (minority < total * 0.02 || minority > total * 0.45) return;
 
     let rSum = 0;
     let gSum = 0;
@@ -295,6 +336,8 @@ export class RecCropCleaner {
     if (bgCount === 0) return;
 
     const bgLumaStd = Math.sqrt(Math.max(0, lSq / bgCount - (lSum / bgCount) ** 2));
+    if (bgLumaStd > 30 && this.isDarkInkInWhiteHalo(img, lumas)) return;
+    if (minority < total * 0.02 || minority > total * 0.45) return;
     if (bgLumaStd <= 30) return;
 
     const bgR = rSum / bgCount;
@@ -327,5 +370,79 @@ export class RecCropCleaner {
         data[p + 2] = bgB;
       }
     }
+  }
+
+  private static isDarkInkInWhiteHalo(img: PixelRegion, lumas: Uint8Array): boolean {
+    const { width: w, height: h, data } = img;
+    const ring: number[] = [];
+    let darkCoreCount = 0;
+    let whiteHaloCount = 0;
+    const total = w * h;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (x < 2 || x >= w - 2 || y < 2 || y >= h - 2) ring.push(lumas[i]);
+        if (lumas[i] <= 70) darkCoreCount++;
+        if (lumas[i] >= 210) whiteHaloCount++;
+      }
+    }
+
+    if (ring.length === 0 || darkCoreCount < total * 0.02 || whiteHaloCount < total * 0.05) return false;
+    ring.sort((a, b) => a - b);
+    const mid = ring.length >> 1;
+    const ringMedian = ring.length % 2 ? ring[mid] : (ring[mid - 1] + ring[mid]) / 2;
+    if (ringMedian >= 190) return false;
+
+    let darkNearHalo = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (lumas[y * w + x] > 70) continue;
+        let nearHalo = false;
+        for (let dy = -4; dy <= 4 && !nearHalo; dy++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && lumas[ny * w + nx] >= 210) {
+              nearHalo = true;
+              break;
+            }
+          }
+        }
+        if (nearHalo) darkNearHalo++;
+      }
+    }
+    if (darkNearHalo < darkCoreCount * 0.45) return false;
+
+    const keep = new Uint8Array(total);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (lumas[i] > 85) continue;
+        let nearHalo = false;
+        let darkNeighbors = 0;
+        for (let dy = -4; dy <= 4; dy++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const neighbor = lumas[ny * w + nx];
+            if (neighbor >= 205) nearHalo = true;
+            if ((dx || dy) && neighbor <= 85 && Math.abs(dx) <= 1 && Math.abs(dy) <= 1) darkNeighbors++;
+          }
+        }
+        if (nearHalo && darkNeighbors > 0) keep[i] = 1;
+      }
+    }
+
+    for (let i = 0; i < total; i++) {
+      const p = i * 4;
+      if (keep[i]) continue;
+      data[p] = 255;
+      data[p + 1] = 255;
+      data[p + 2] = 255;
+      data[p + 3] = 255;
+    }
+    return true;
   }
 }

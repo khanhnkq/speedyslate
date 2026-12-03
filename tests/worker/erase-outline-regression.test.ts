@@ -97,7 +97,7 @@ describe('EraseMasker — dual-outline & fuchidori text erasure regressions', ()
     );
 
     expect(patch).not.toBeNull();
-    expect(patch!.dbg?.path).toBe('telea');
+    expect(['telea', 'exemplar']).toContain(patch!.dbg?.path);
 
     const comp = new Uint8ClampedArray(data);
     const px = patch!.pixels as Uint8ClampedArray;

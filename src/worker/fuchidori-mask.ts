@@ -17,9 +17,9 @@ export function buildSiblingMask(w: number, h: number, siblingBoxes?: InnerTextR
   if (!siblingBoxes?.length) return undefined;
   const mask = new Uint8Array(w * h);
   for (const sb of siblingBoxes) {
-    const x0 = Math.max(0, Math.floor(sb.x0 - 2)), y0 = Math.max(0, Math.floor(sb.y0 - 2));
-    const x1 = Math.min(w - 1, Math.ceil(sb.x1 + 2)), y1 = Math.min(h - 1, Math.ceil(sb.y1 + 2));
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const x0 = Math.max(0, sb.x0 - 2), y0 = Math.max(0, sb.y0 - 2);
+    const x1 = Math.min(w, sb.x1 + 2), y1 = Math.min(h, sb.y1 + 2);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       if (innerRect && x > innerRect.x0 && x < innerRect.x1 && y > innerRect.y0 && y < innerRect.y1) continue;
       mask[y * w + x] = 1;
     }

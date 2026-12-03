@@ -70,11 +70,13 @@ describe('sibling exclusion and plane erase', () => {
 
   it('neutralizes sibling ink as a known inpaint donor', () => {
     const w = 45, h = 40, data = image(w, h, () => [205, 205, 205]);
-    ink(data, w, 10, 24, 35, 30);
-    const mask = new Uint8Array(w * h), dil = new Uint8Array(w * h), sibling = buildSiblingMask(w, h, [{ x0: 8, y0: 23, x1: 37, y1: 31 }], { x0: 10, y0: 10, x1: 35, y1: 21 })!;
-    for (let y = 15; y < 22; y++) for (let x = 10; x < 35; x++) { mask[y * w + x] = 1; dil[y * w + x] = 1; }
+    ink(data, w, 0, 22, 45, 29);
+    const mask = new Uint8Array(w * h), dil = new Uint8Array(w * h), sibling = buildSiblingMask(w, h, [{ x0: 15, y0: 22, x1: 30, y1: 30 }], { x0: 17, y0: 10, x1: 28, y1: 21 })!;
+    for (let y = 15; y < 22; y++) for (let x = 19; x < 25; x++) { mask[y * w + x] = 1; dil[y * w + x] = 1; }
+    const noSibling = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 3);
     const { pixels } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 3, sibling);
-    const p = (18 * w + 22) * 4;
-    expect(pixels[p]).toBeGreaterThanOrEqual(175); expect(pixels[p + 1]).toBeGreaterThanOrEqual(175); expect(pixels[p + 2]).toBeGreaterThanOrEqual(175);
+    const p = (20 * w + 22) * 4;
+    expect(noSibling.pixels[p]).toBeLessThan(140);
+    expect(pixels[p]).toBeGreaterThanOrEqual(190); expect(pixels[p + 1]).toBeGreaterThanOrEqual(190); expect(pixels[p + 2]).toBeGreaterThanOrEqual(190);
   });
 });

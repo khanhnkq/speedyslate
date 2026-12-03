@@ -251,20 +251,28 @@ export class EraseMasker {
         const [r, g, b] = PlaneFitFill.samplePlaneRgb(planeEval.plane, xx, yy), p = i * 4;
         out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
       }
-      for (let yy = 1; yy < h - 1; yy++) for (let xx = 1; xx < w - 1; xx++) {
-        const i = yy * w + xx; if (!dil[i] || mask[i] || (siblingMask?.[i])) continue;
-        if (!dil[i - 1] || !dil[i + 1] || !dil[i - w] || !dil[i + w]) out[i * 4 + 3] = 190;
+      const maskSafe = new Uint8Array(total);
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+        const i = yy * w + xx; if (!mask[i]) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = xx + dx, ny = yy + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h) maskSafe[ny * w + nx] = 1;
+        }
+      }
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+        const i = yy * w + xx;
+        if (dil[i] && !maskSafe[i] && (xx === 0 || xx === w - 1 || yy === 0 || yy === h - 1 || !dil[i - 1] || !dil[i + 1] || !dil[i - w] || !dil[i + w])) out[i * 4 + 3] = 190;
       }
       return { x, y, width: w, height: h, pixels: out, dbg: { path: 'plane', std: planeEval.plane.rmse, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: 0 } };
     }
-    const { pixels: inpainted, bridgeCount } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 3, siblingMask);
+    const { pixels: inpainted, bridgeCount, usedExemplar } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 3, siblingMask);
     return {
       x,
       y,
       width: w,
       height: h,
       pixels: inpainted,
-      dbg: { path: 'telea', guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: bridgeCount }
+      dbg: { path: usedExemplar ? 'exemplar' : 'telea', guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: bridgeCount }
     };
   }
 

@@ -340,7 +340,7 @@ describe('Telea Alpha Feathering', () => {
       { x0: 16, y0: 12, x1: 84, y1: 36 }
     );
     expect(teleaPatch).not.toBeNull();
-    expect(teleaPatch!.dbg?.path).toBe('telea');
+    expect(['telea', 'exemplar']).toContain(teleaPatch!.dbg?.path);
 
     const tp = teleaPatch!.pixels as Uint8ClampedArray;
     const alphas = new Set<number>();

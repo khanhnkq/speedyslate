@@ -1,5 +1,6 @@
 import { featherTeleaAlpha } from './erase-mask-utils';
 import { InpaintSolver } from './inpaint-solver';
+import { ExemplarInpaint } from './exemplar-inpaint';
 
 interface Run { pos: number; cross: number; width: number; r: number; g: number; b: number }
 interface Corridor { a: Run; b: Run; axis: boolean }
@@ -7,7 +8,7 @@ interface Corridor { a: Run; b: Run; axis: boolean }
 /** Reconstructs matched structural strokes over a clean Telea background. */
 export class StructureInpaint {
   public static inpaintWithStructure(data: Uint8ClampedArray, mask: Uint8Array, dil: Uint8Array,
-    w: number, h: number, teleaRadius = 3, siblingMask?: Uint8Array): { pixels: Uint8ClampedArray; bridgeCount: number } {
+    w: number, h: number, teleaRadius = 3, siblingMask?: Uint8Array): { pixels: Uint8ClampedArray; bridgeCount: number; usedExemplar: boolean } {
     const bgData = new Uint8ClampedArray(data);
     if (siblingMask) {
       const ring = new Uint8Array(w * h);
@@ -31,10 +32,32 @@ export class StructureInpaint {
       ...StructureInpaint.findCorridors(bgData, bgData, dil, w, h, false, teleaRadius),
       ...StructureInpaint.findCorridors(bgData, bgData, dil, w, h, true, teleaRadius),
     ];
-    const pixels = InpaintSolver.teleaInpaint(bgData, dil, dil, w, h, teleaRadius);
+    const invalidSource = new Uint8Array(w * h);
+    let maskArea = 0;
+    for (let i = 0; i < invalidSource.length; i++) {
+      if (dil[i]) maskArea++;
+      if (siblingMask?.[i] || bgData[i * 4] !== data[i * 4] || bgData[i * 4 + 1] !== data[i * 4 + 1] || bgData[i * 4 + 2] !== data[i * 4 + 2]) invalidSource[i] = 1;
+    }
+    let lumaSum = 0, lumaSqSum = 0, bgCount = 0;
+    const nearDil = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (dil[y * w + x]) {
+      for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+        if (dx * dx + dy * dy > 36) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) nearDil[ny * w + nx] = 1;
+      }
+    }
+    for (let i = 0; i < nearDil.length; i++) if (nearDil[i] && !dil[i] && !invalidSource[i]) {
+      const p = i * 4, lum = bgData[p] * 0.299 + bgData[p + 1] * 0.587 + bgData[p + 2] * 0.114;
+      lumaSum += lum; lumaSqSum += lum * lum; bgCount++;
+    }
+    const bgStd = bgCount ? Math.sqrt(Math.max(0, lumaSqSum / bgCount - (lumaSum / bgCount) ** 2)) : 0;
+    const exemplar = maskArea >= 48 && bgStd > 8 ? ExemplarInpaint.inpaint(bgData, dil, w, h, invalidSource) : null;
+    const usedExemplar = !!exemplar?.filledByExemplar;
+    const pixels = usedExemplar ? exemplar!.pixels : InpaintSolver.teleaInpaint(bgData, dil, dil, w, h, teleaRadius);
     for (const corridor of corridors) StructureInpaint.paintCorridor(pixels, dil, w, h, corridor);
     featherTeleaAlpha(pixels, mask, w, h);
-    return { pixels, bridgeCount: corridors.length };
+    return { pixels, bridgeCount: corridors.length, usedExemplar };
   }
 
   /** axis=false detects top/bottom runs; axis=true detects left/right runs. */

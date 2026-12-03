@@ -117,7 +117,7 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     RecCropCleaner.cleanCropToMask({ data, width, height });
 
     expect(ColorSampler.analyzeRegion({ data, width, height }).luma).toBeGreaterThan(190);
-    expect(data[(10 * width + 15) * 4]).toBeGreaterThan(85);
+    expect(data[(6 * width + 11) * 4]).toBeGreaterThan(85);
   });
 
   it('clamps tight sibling lines, synthesizes headroom, and leaves isolated lines unchanged', () => {

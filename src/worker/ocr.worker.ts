@@ -313,24 +313,26 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
                 (sameClusterNonGapTexts.length > 0 && ((d.confidence ?? 0) < 0.92 || d.originalText.trim().length <= 3) &&
                   BorderlessTextGate.isScriptMismatch(d.originalText, sameClusterNonGapTexts)))) return false;
               if (!translateSfx && SfxGate.isBurstOnomatopoeia(fullPageImg, d)) return false;
-              if (!translateSfx && BorderlessTextGate.isPageScriptSfxOutlier(d, rawDialogues)) return false;
               if (!translateSfx) {
                 const inCleanBubble = d.kind !== 'free' && (SfxGate.hasFlatNeutralInterior(fullPageImg, d.box) || SfxGate.isCleanFlatBackground(fullPageImg, d.box));
                 if (!BorderlessTextGate.shouldKeepBorderlessItem(fullPageImg, d, inCleanBubble)) return false;
               }
               return true;
             });
+            const finalDialogues = translateSfx
+              ? dialogues
+              : dialogues.filter((d) => !BorderlessTextGate.isPageScriptSfxOutlier(d, dialogues));
             const recMs = performance.now() - tRec;
 
             // 3. Per-line erase patches: inpaint glyph pixels only, so the
             // original bubble/art is preserved and nothing spills outside.
-            attachErasePatches(canvas, dialogues, textMap, fullPageImg);
+            attachErasePatches(canvas, finalDialogues, textMap, fullPageImg);
 
             reply({
               type: 'PROCESS_RESULT',
               success: true,
               elementId: msg.elementId,
-              dialogues,
+              dialogues: finalDialogues,
               timings: { detMs: Math.round(detMs), recMs: Math.round(recMs), boxCount: boxes.length }
             });
           } finally {

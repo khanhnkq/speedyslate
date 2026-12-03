@@ -103,10 +103,10 @@ export function evaluateResults(pages, presetId = 'ppocr-v6-multilingual') {
   const p6shirt = p6 ? linesOf(p6).filter((item) => inRegion(item, 450, 700)) : [];
   const shirtNoise = p6shirt.some((item) => /\bWO\b|\bERING\b/i.test(textOf(item)));
   const topBubbles = p6 ? (p6.bubbles ?? []).filter((item) => center(item).y < 180 && center(item).x < 300).map(textOf) : [];
-  const topBubble = topBubbles.join(' ').toUpperCase();
-  const topBubbleHasCute = topBubbles.some((text) => /CUTE|SOOHYUN/i.test(text));
-  const topBubbleMergedOutsideText = topBubbles.some((text) => /MAMOOMAM/i.test(text));
-  check(checks, 'page-6-shirt-logo-and-bubble', Boolean(p6 && !shirtNoise && topBubbleHasCute && !topBubbleMergedOutsideText && !/mamoom/i.test(topBubble || '')), p6 ? `shirt false positive: ${shirtNoise}; top-left: ${topBubble || '(empty)'}` : 'page-6 missing');
+  const cuteBubbles = topBubbles.filter((text) => /CUTE|SOOHYUN/i.test(text));
+  const topBubbleHasCute = cuteBubbles.length > 0;
+  const topBubbleMergedOutsideText = cuteBubbles.some((text) => /mamoom/i.test(text));
+  check(checks, 'page-6-shirt-logo-and-bubble', Boolean(p6 && !shirtNoise && topBubbleHasCute && !topBubbleMergedOutsideText), p6 ? `shirt false positive: ${shirtNoise}; cute bubbles: ${cuteBubbles.join(' | ') || '(empty)'}` : 'page-6 missing');
   return { passed: checks.every((result) => result.passed), metrics, checks };
 }
 

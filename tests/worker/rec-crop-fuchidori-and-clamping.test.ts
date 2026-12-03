@@ -154,6 +154,28 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     expect(crop.data[(4 * width + 12) * 4]).toBe(255);
   });
 
+  it('preserves anti-aliased ink edges inside a white halo and whitens outside background', () => {
+    const width = 40;
+    const height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) setGray(data, width, i % width, Math.floor(i / width), 45);
+    for (let y = 4; y <= 19; y++) {
+      for (let x = 12; x <= 27; x++) {
+        if (x === 12 || x === 27 || y === 4 || y === 19) setGray(data, width, x, y, 250);
+      }
+    }
+    for (let y = 5; y <= 18; y++) {
+      for (let x = 13; x <= 26; x++) setGray(data, width, x, y, 20);
+    }
+    setGray(data, width, 14, 10, 130);
+    const crop = { data, width, height };
+
+    RecCropCleaner.cleanCropToMask(crop);
+
+    expect(crop.data[(10 * width + 14) * 4]).toBe(130);
+    expect(crop.data[0]).toBe(255);
+  });
+
   it('clamps tight sibling lines, synthesizes headroom, and leaves isolated lines unchanged', () => {
     type Crop = { readTop: number; readBot: number; synthPadT: number; synthPadB: number };
     type ComputeCrop = (

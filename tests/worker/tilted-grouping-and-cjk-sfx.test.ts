@@ -129,6 +129,25 @@ describe('Phase 3 Task 2 — rim straddle separation', () => {
 });
 
 describe('Phase 3 Task 2 — Latin-page CJK SFX gate', () => {
+  it('filters single-character CJK SFX after noisy multi-character CJK lines are removed', () => {
+    const rawPage = [
+      item('Hello world', { x: 0, y: 0, width: 100, height: 20 }),
+      item('COME HERE NOW', { x: 0, y: 30, width: 100, height: 20 }),
+      item('Goodbye friend', { x: 0, y: 60, width: 100, height: 20 }),
+      item('가나다', { x: 150, y: 0, width: 20, height: 20 }),
+      item('人', { x: 150, y: 10, width: 20, height: 20 }),
+      item('石.', { x: 150, y: 40, width: 20, height: 20 })
+    ];
+    const filteredPage = rawPage.filter((candidate) => candidate.originalText !== '가나다');
+    const cjkSfx = filteredPage.filter((candidate) => candidate.originalText === '人' || candidate.originalText === '石.');
+
+    expect(cjkSfx).toHaveLength(2);
+    expect(cjkSfx.map((candidate) => BorderlessTextGate.isPageScriptSfxOutlier(candidate, filteredPage))).toEqual([
+      true,
+      true
+    ]);
+  });
+
   it('drops 1-2 char CJK SFX on Latin pages but keeps CJK manga pages', () => {
     const latinPage = [
       item('Hello world', { x: 0, y: 0, width: 100, height: 20 }),

@@ -232,6 +232,13 @@ export class RecCropCleaner {
     return { minX, maxX, minY, maxY };
   }
 
+  public static tightenToInkBounds(img: PixelRegion, padX: number, padY: number): PixelRegion | null {
+    const bounds = this.findInkBounds(img); if (!bounds) return null;
+    const inkH = bounds.maxY - bounds.minY + 1; if (inkH >= img.height * 0.85) return null;
+    const px = Math.max(0, Math.floor(padX)), py = Math.max(0, Math.floor(padY)), width = bounds.maxX - bounds.minX + 1 + px * 2, height = inkH + py * 2, data = new Uint8ClampedArray(width * height * 4).fill(255);
+    for (let y = 0; y < inkH; y++) data.set(img.data.subarray(((bounds.minY + y) * img.width + bounds.minX) * 4, ((bounds.minY + y) * img.width + bounds.maxX + 1) * 4), ((y + py) * width + px) * 4);
+    return { data, width, height };
+  }
   /**
    * Repaints tall border-connected wall segments that fall strictly inside the
    * left/right added padding strips (never touching interior glyph bounds or
@@ -302,18 +309,18 @@ export class RecCropCleaner {
    * background color when background variance is high (screentone/art noise).
    * Preserves thin 1px glyph tips (requires >= 2 neighbors rather than 3).
    */
-  public static cleanCropToMask(img: PixelRegion): void {
+  public static cleanCropToMask(img: PixelRegion): boolean {
     const data = img.data;
     const w = img.width;
     const h = img.height;
     const total = w * h;
-    if (total === 0 || data.length < total * 4) return;
+    if (total === 0 || data.length < total * 4) return false;
 
     const { otsuT, textIsDark, lumas, hist } = this.analyzeOtsu(img);
 
     let below = 0;
     for (let t = 0; t <= otsuT; t++) below += hist[t];
-    if (otsuT < 20 || otsuT > 235) return;
+    if (otsuT < 20 || otsuT > 235) return false;
     const minority = Math.min(below, total - below);
 
     let rSum = 0;
@@ -333,12 +340,12 @@ export class RecCropCleaner {
       lSq += lumas[i] * lumas[i];
       bgCount++;
     }
-    if (bgCount === 0) return;
+    if (bgCount === 0) return false;
 
     const bgLumaStd = Math.sqrt(Math.max(0, lSq / bgCount - (lSum / bgCount) ** 2));
-    if (this.isDarkInkInWhiteHalo(img, lumas)) return;
-    if (minority < total * 0.02 || minority > total * 0.45) return;
-    if (bgLumaStd <= 30) return;
+    if (this.isDarkInkInWhiteHalo(img, lumas)) return true;
+    if (minority < total * 0.02 || minority > total * 0.45) return false;
+    if (bgLumaStd <= 30) return false;
 
     const bgR = rSum / bgCount;
     const bgG = gSum / bgCount;
@@ -370,6 +377,7 @@ export class RecCropCleaner {
         data[p + 2] = bgB;
       }
     }
+    return false;
   }
 
   private static isDarkInkInWhiteHalo(img: PixelRegion, lumas: Uint8Array): boolean {
@@ -457,7 +465,7 @@ export class RecCropCleaner {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        if (visited[i] || lumas[i] > 145) continue;
+        if (visited[i] || lumas[i] >= 190) continue;
         let hasEnclosedNeighbor = false;
         for (let dy = -1; dy <= 1 && !hasEnclosedNeighbor; dy++) {
           for (let dx = -1; dx <= 1; dx++) {

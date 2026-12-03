@@ -152,11 +152,13 @@ export class TextAutoFitter {
     const availW = Math.max(16, boxWidthPx - 4);
     const rawAvailH = Math.max(14, boxHeightPx - 4);
     const useShape = Boolean(opts?.widthProfile?.length) || elliptical;
-    const availH = useShape ? rawAvailH * 0.86 : rawAvailH;
+    const availH = useShape && rawAvailH >= 48 ? rawAvailH * 0.86 : rawAvailH;
     const lineHeightRatio = 1.26;
     const minFs = opts?.minFontPx ?? 9;
     const capFs = opts?.maxFontPx ?? 26;
-    const maxFs = Math.min(capFs, Math.max(minFs, Math.floor(availH / (useShape ? 1.9 : 1.75))));
+    const maxFs = Math.min(capFs, Math.max(minFs, Math.floor(
+      rawAvailH < 48 ? (rawAvailH + 1) / lineHeightRatio : availH / (useShape ? 1.9 : 1.75)
+    )));
 
     const lineWidthLimit = (lineIdx: number, totalLines: number, lineH: number): number => {
       if (!useShape) return availW;

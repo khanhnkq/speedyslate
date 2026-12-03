@@ -249,8 +249,17 @@ export class PaddleRecEngine {
           edgePadR > 0 ? edgePadR : srcX + srcW - (bx + bw0)
         );
       }
-      RecCropCleaner.cleanCropToMask(nativeData);
+      const extractedFuchidori = RecCropCleaner.cleanCropToMask(nativeData);
       nativeCtx.putImageData(nativeData, 0, 0);
+      if (extractedFuchidori) {
+        const tightened = RecCropCleaner.tightenToInkBounds(nativeData, 6, 4);
+        if (tightened) {
+          nativeData = new ImageData(new Uint8ClampedArray(tightened.data), tightened.width, tightened.height);
+          nativeCanvas = new OffscreenCanvas(tightened.width, tightened.height);
+          nativeCtx = nativeCanvas.getContext('2d'); if (!nativeCtx) return null;
+          nativeCtx.putImageData(nativeData, 0, 0);
+        }
+      }
     }
 
     // 4. Vertical CJK columns are rotated CCW so the rec model reads them left-to-right

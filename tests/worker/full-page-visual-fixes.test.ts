@@ -5,6 +5,7 @@ import { computeCurvedBorderShield } from '../../src/worker/border-shield';
 import { EraseMasker } from '../../src/worker/erase-masker';
 import * as FuchidoriMask from '../../src/worker/fuchidori-mask';
 import { RecCropCleaner } from '../../src/worker/rec-crop-cleaner';
+import { TextAutoFitter } from '../../src/content/overlay/text-auto-fitter';
 
 function grayImage(width: number, height: number, value: number): Uint8ClampedArray {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -167,7 +168,7 @@ describe('full-page visual defect regressions', () => {
     expect(pixels[(20 * width + 46) * 4 + 3]).toBeGreaterThan(0);
   });
 
-  it('retains dark anti-aliased edges but clips pale halo haze', () => {
+  it('extracts white-halo lettering and retains adjacent anti-aliased edges', () => {
     const width = 40;
     const height = 24;
     const data = grayImage(width, height, 45);
@@ -180,11 +181,70 @@ describe('full-page visual defect regressions', () => {
       for (let x = 13; x <= 26; x++) setGray(data, width, x, y, 20);
     }
     setGray(data, width, 14, 10, 130);
-    setGray(data, width, 15, 10, 175);
+    setGray(data, width, 15, 10, 180);
+    setGray(data, width, 16, 10, 190);
 
-    RecCropCleaner.cleanCropToMask({ data, width, height });
+    expect(RecCropCleaner.cleanCropToMask({ data, width, height })).toBe(true);
 
     expect(data[(10 * width + 14) * 4]).toBe(130);
-    expect(data[(10 * width + 15) * 4]).toBe(255);
+    expect(data[(10 * width + 15) * 4]).toBe(180);
+    expect(data[(10 * width + 16) * 4]).toBe(255);
+  });
+
+  it('does not report fuchidori extraction for normal or dark-bubble crops', () => {
+    const normal = grayImage(40, 24, 245);
+    for (let y = 8; y <= 15; y++) {
+      for (let x = 10; x <= 25; x++) setGray(normal, 40, x, y, 35);
+    }
+    const darkBubble = grayImage(40, 24, 25);
+    for (let y = 8; y <= 15; y++) {
+      for (let x = 10; x <= 25; x++) setGray(darkBubble, 40, x, y, 245);
+    }
+
+    expect(RecCropCleaner.cleanCropToMask({ data: normal, width: 40, height: 24 })).toBe(false);
+    expect(RecCropCleaner.cleanCropToMask({ data: darkBubble, width: 40, height: 24 })).toBe(false);
+  });
+
+  it('tightens extracted fuchidori crops to ink bounds with clean white padding', () => {
+    const width = 140;
+    const height = 48;
+    const data = grayImage(width, height, 255);
+    for (let y = 12; y <= 34; y++) {
+      for (let x = 20; x <= 120; x++) {
+        if ((x + y) % 4 !== 0) setGray(data, width, x, y, 20);
+      }
+    }
+
+    const tightened = RecCropCleaner.tightenToInkBounds({ data, width, height }, 6, 4);
+
+    expect(tightened).not.toBeNull();
+    expect(tightened!.height).toBe(31);
+    expect(tightened!.width / tightened!.height).toBeGreaterThan(width / height);
+    for (let y = 0; y < tightened!.height; y++) {
+      for (let x = 0; x < tightened!.width; x++) {
+        if (x >= 6 && x < tightened!.width - 6 && y >= 4 && y < tightened!.height - 4) continue;
+        expect(tightened!.data[(y * tightened!.width + x) * 4]).toBe(255);
+      }
+    }
+  });
+
+  it('keeps compact one-line dialogue readable without loosening chamber fits', () => {
+    const short = TextAutoFitter.fitScaledDialogue(60, 30, 'Oh.');
+    const compact = TextAutoFitter.fitScaledDialogue(160, 34, 'Mamoomam...?');
+
+    expect(short.fontSize).toBeGreaterThanOrEqual(13);
+    expect(compact.fontSize).toBeGreaterThanOrEqual(13);
+    expect(short.lines).toHaveLength(1);
+    expect(compact.lines).toHaveLength(1);
+
+    const widthProfile = [0.35, 0.55, 0.75, 0.9, 1, 1, 1, 1, 0.9, 0.75, 0.55, 0.35];
+    const chamber = TextAutoFitter.fitScaledDialogue(
+      180,
+      110,
+      'A thoughtful line through a tall hexagonal chamber.',
+      { widthProfile, measureWidth: (text, fontPx) => text.length * fontPx * 0.56 }
+    );
+    expect(chamber.lines.length * chamber.fontSize * 1.26).toBeLessThanOrEqual(106);
+    expect(chamber.lines.length).toBeGreaterThan(1);
   });
 });

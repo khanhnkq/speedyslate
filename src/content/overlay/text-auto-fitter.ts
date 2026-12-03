@@ -13,6 +13,12 @@ const COMIC_FONT_STACK = "'SpeedySlateComic', 'Segoe UI', system-ui, -apple-syst
 export class TextAutoFitter {
   private static measureCtx: CanvasRenderingContext2D | null | undefined;
 
+  private static sampleProfileWidth(profile: number[], fracY: number): number {
+    if (!profile.length) return 1;
+    const pos = Math.max(0, Math.min(1, fracY)) * (profile.length - 1);
+    return Math.min(profile[Math.floor(pos)] ?? 1, profile[Math.ceil(pos)] ?? 1);
+  }
+
   private static getDefaultMeasurer(): WidthMeasurer {
     if (this.measureCtx === undefined) {
       try {
@@ -79,6 +85,7 @@ export class TextAutoFitter {
       naturalWidth?: number;
       renderedWidth?: number;
       elliptical?: boolean;
+      widthProfile?: number[];
       measureWidth?: WidthMeasurer;
     }
   ): { fontSize: number; lines: string[]; padX: number; padY: number } {
@@ -96,6 +103,7 @@ export class TextAutoFitter {
 
     const res = this.fitDialogue(innerW, innerH, text, {
       elliptical,
+      widthProfile: opts?.widthProfile,
       measureWidth: opts?.measureWidth,
       minFontPx: 7.5,
       maxFontPx: 22
@@ -115,6 +123,7 @@ export class TextAutoFitter {
       naturalWidth?: number;
       renderedWidth?: number;
       elliptical?: boolean;
+      widthProfile?: number[];
       measureWidth?: WidthMeasurer;
     }
   ): number {
@@ -127,6 +136,7 @@ export class TextAutoFitter {
     text: string,
     opts?: {
       elliptical?: boolean;
+      widthProfile?: number[];
       measureWidth?: WidthMeasurer;
       minFontPx?: number;
       maxFontPx?: number;
@@ -140,17 +150,19 @@ export class TextAutoFitter {
     const words = trimmed.split(' ').filter((w) => w.length > 0);
 
     const availW = Math.max(16, boxWidthPx - 4);
-    const availH = Math.max(14, boxHeightPx - 4);
+    const rawAvailH = Math.max(14, boxHeightPx - 4);
+    const useShape = Boolean(opts?.widthProfile?.length) || elliptical;
+    const availH = useShape ? rawAvailH * 0.86 : rawAvailH;
     const lineHeightRatio = 1.26;
     const minFs = opts?.minFontPx ?? 9;
     const capFs = opts?.maxFontPx ?? 26;
-    const maxFs = Math.min(capFs, Math.max(minFs, Math.floor(availH / 1.75)));
+    const maxFs = Math.min(capFs, Math.max(minFs, Math.floor(availH / (useShape ? 1.9 : 1.75))));
 
     for (let fs = maxFs; fs >= minFs; fs -= 0.5) {
       const lineH = fs * lineHeightRatio;
       const maxLines = Math.max(1, Math.floor((availH + 1) / lineH));
 
-      if (!elliptical) {
+      if (!useShape) {
         const lines = this.wrapGreedy(words, fs, () => availW, measure);
         if (lines && lines.length <= maxLines && lines.length * lineH <= availH + 1) {
           return { fontSize: Number(fs.toFixed(1)), lines };
@@ -164,19 +176,35 @@ export class TextAutoFitter {
         const startY = (availH - blockH) * 0.5;
         const chordAt = (lineIdx: number): number => {
           if (lineIdx >= targetN) return 0;
-          const cy = startY + (lineIdx + 0.5) * lineH;
-          const normY = (2 * cy) / availH - 1;
-          const factor = Math.sqrt(Math.max(0.22, 1 - normY * normY * 0.75));
-          return availW * Math.max(0.55, factor);
+          const topFrac = Math.max(0, Math.min(1, (startY + lineIdx * lineH) / availH));
+          const botFrac = Math.max(0, Math.min(1, (startY + (lineIdx + 1) * lineH) / availH));
+          const midFrac = (topFrac + botFrac) * 0.5;
+          if (opts?.widthProfile?.length) {
+            const factor = Math.min(this.sampleProfileWidth(opts.widthProfile, topFrac),
+              this.sampleProfileWidth(opts.widthProfile, midFrac), this.sampleProfileWidth(opts.widthProfile, botFrac));
+            return availW * factor;
+          }
+          const ellipseAt = (frac: number) => Math.sqrt(Math.max(0.08, 1 - (2 * frac - 1) ** 2 * 0.92));
+          return availW * Math.max(0.32, Math.min(ellipseAt(topFrac), ellipseAt(botFrac)));
         };
         const lines = this.wrapGreedy(words, fs, chordAt, measure);
-        if (lines && lines.length <= targetN) {
+        if (lines && lines.length === targetN) {
           return { fontSize: Number(fs.toFixed(1)), lines };
         }
       }
     }
 
-    const fallbackLines = this.wrapGreedy(words, minFs, () => availW, measure, true) || [trimmed];
+    const fallbackLines = this.wrapGreedy(words, minFs, (lineIdx) => {
+      if (!useShape) return availW;
+      const totalLines = Math.max(1, Math.min(Math.floor((availH + 1) / (minFs * lineHeightRatio)), words.length));
+      const lineH = minFs * lineHeightRatio;
+      const startY = (availH - totalLines * lineH) * 0.5;
+      const top = Math.max(0, Math.min(1, (startY + lineIdx * lineH) / availH));
+      const bot = Math.max(0, Math.min(1, (startY + (lineIdx + 1) * lineH) / availH));
+      if (opts?.widthProfile?.length) return availW * Math.min(this.sampleProfileWidth(opts.widthProfile, top), this.sampleProfileWidth(opts.widthProfile, bot));
+      const ellipseAt = (frac: number) => Math.sqrt(Math.max(0.08, 1 - (2 * frac - 1) ** 2 * 0.92));
+      return availW * Math.max(0.32, Math.min(ellipseAt(top), ellipseAt(bot)));
+    }, measure) || this.wrapGreedy(words, minFs, () => availW, measure, true) || [trimmed];
     return { fontSize: minFs, lines: fallbackLines };
   }
 

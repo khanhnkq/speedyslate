@@ -44,6 +44,8 @@ export interface DialogueItem {
   lineBoxes?: BoundingBox[]; // Member line boxes merged into this bubble
   bubbleClusterId?: number; // Wall-verified bubble cluster id stamped inside OCR worker so downstream re-aggregation never merges across bubble walls
   chamberBox?: BoundingBox;  // Detected speech-bubble interior chamber (tail severed)
+  safeTextBox?: BoundingBox;
+  chamberProfile?: number[];
   isOvalChamber?: boolean;   // True when chamber silhouette is elliptical/rounded
   erasePatch?: ErasePatch;   // Per-line inpainted region (raw item)
   bubblePatch?: ErasePatch;  // Whole-interior repaint from BubbleFiller

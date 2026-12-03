@@ -1,8 +1,11 @@
 import { BoundingBox } from '../shared/types';
+import { extractSafeChamberGeometry } from './chamber-profile';
 
 export interface ChamberResult {
   chamberBox: BoundingBox;
   isOval: boolean;
+  safeTextBox?: BoundingBox;
+  widthProfile?: number[];
 }
 
 const INF_DIST = 1 << 20;
@@ -255,15 +258,14 @@ export class BubbleChamberExtractor {
     const outX1 = Math.max(cx1, tx1);
     const outY1 = Math.max(cy1, ty1);
 
-    return {
-      chamberBox: {
+    const chamberBox: BoundingBox = {
         x: cropOriginX + outX0,
         y: cropOriginY + outY0,
         width: outX1 - outX0 + 1,
         height: outY1 - outY0 + 1
-      },
-      isOval: fillRatio < 0.88
-    };
+      };
+    const geometry = extractSafeChamberGeometry(solid, distToEdge, w, h, cropOriginX, cropOriginY, chamberBox, 5);
+    return { chamberBox, isOval: fillRatio < 0.88, ...geometry };
   }
 
   /**

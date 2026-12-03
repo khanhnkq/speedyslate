@@ -132,6 +132,8 @@ export function attachErasePatches(
               if (member) {
                 member.chamberBox = chamber.chamberBox;
                 member.isOvalChamber = chamber.isOval;
+                member.safeTextBox = chamber.safeTextBox;
+                member.chamberProfile = chamber.widthProfile;
               }
             }
           }

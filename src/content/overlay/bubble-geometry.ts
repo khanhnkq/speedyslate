@@ -94,12 +94,17 @@ export class BubbleGeometry {
       widthPct = Math.max(1, (item.normBox.xmax - item.normBox.xmin) / 10);
       heightPct = Math.max(1, (item.normBox.ymax - item.normBox.ymin) / 10);
     } else if (isValidChamber && chamber) {
+      const safe = item.safeTextBox;
+      const enclosed = safe && safe.width >= 16 && safe.height >= 14 &&
+        safe.x >= chamber.x - 2 && safe.y >= chamber.y - 2 &&
+        safe.x + safe.width <= chamber.x + chamber.width + 2 &&
+        safe.y + safe.height <= chamber.y + chamber.height + 2;
       const insetX = Math.max(3, chamber.width * 0.06);
       const insetY = Math.max(3, chamber.height * 0.05);
-      let ix0 = chamber.x + insetX;
-      let iy0 = chamber.y + insetY;
-      let ix1 = chamber.x + chamber.width - insetX;
-      let iy1 = chamber.y + chamber.height - insetY;
+      let ix0 = enclosed ? safe.x + 2 : chamber.x + insetX;
+      let iy0 = enclosed ? safe.y + 2 : chamber.y + insetY;
+      let ix1 = enclosed ? safe.x + safe.width - 2 : chamber.x + chamber.width - insetX;
+      let iy1 = enclosed ? safe.y + safe.height - 2 : chamber.y + chamber.height - insetY;
 
       // Opaque fallback (no pixel patches): ensure safe box encloses raw OCR ink inside chamber
       if ((item.erasePatches?.length ?? 0) === 0) {

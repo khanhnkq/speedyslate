@@ -355,6 +355,8 @@ export class BubbleAggregator {
     if (memberWithChamber?.chamberBox) {
       bubble.chamberBox = memberWithChamber.chamberBox;
       bubble.isOvalChamber = memberWithChamber.isOvalChamber;
+      if (memberWithChamber.safeTextBox) bubble.safeTextBox = memberWithChamber.safeTextBox;
+      if (memberWithChamber.chamberProfile) bubble.chamberProfile = memberWithChamber.chamberProfile;
     }
 
     if (isVertical) bubble.isVertical = true;

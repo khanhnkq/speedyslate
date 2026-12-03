@@ -62,7 +62,8 @@ export class OverlayRenderer {
         {
           naturalWidth,
           renderedWidth: renderedW,
-          elliptical: useEllipse
+          elliptical: useEllipse,
+          widthProfile: item.chamberProfile
         }
       );
 
@@ -99,13 +100,14 @@ export class OverlayRenderer {
       bubble.dataset.natImgW = String(naturalWidth);
       bubble.dataset.ellipse = useEllipse ? '1' : '0';
       bubble.dataset.rawText = cleanTranslated;
+      if (item.chamberProfile?.length) bubble.dataset.profile = item.chamberProfile.join(',');
       bubble.dataset.padX = String(fitted.padX);
       bubble.dataset.padY = String(fitted.padY);
       if (item.originalText) {
         bubble.title = item.originalText;
       }
 
-      const hasManualLineBreaks = useEllipse && fitted.lines.length >= 2;
+      const hasManualLineBreaks = (useEllipse || Boolean(item.chamberProfile)) && fitted.lines.length >= 2;
       const transparentBg =
         hasPixelPatch || useLineErase || item.kind === 'free' || item.kind === 'sfx';
       OverlayStyler.applyStyles(
@@ -187,15 +189,17 @@ export class OverlayRenderer {
       const natBoxH = Number(bubble.dataset.natBoxH) || 60;
       const natImg = Number(bubble.dataset.natImgW) || natImgW;
       const elliptical = bubble.dataset.ellipse === '1';
+      const widthProfile = bubble.dataset.profile?.split(',').map(Number).filter(Number.isFinite);
       const rawText = (bubble.dataset.rawText || bubble.textContent || '').replace(/\s+/g, ' ').trim();
       if (!rawText) return;
 
       const fitted = TextAutoFitter.fitScaledDialogue(natBoxW, natBoxH, rawText, {
         naturalWidth: natImg,
         renderedWidth: renderedW,
-        elliptical
+        elliptical,
+        widthProfile
       });
-      const hasManualLineBreaks = elliptical && fitted.lines.length >= 2;
+      const hasManualLineBreaks = (elliptical || Boolean(widthProfile?.length)) && fitted.lines.length >= 2;
 
       bubble.style.fontSize = `${fitted.fontSize}px`;
       bubble.style.padding = `${fitted.padY}px ${fitted.padX}px`;

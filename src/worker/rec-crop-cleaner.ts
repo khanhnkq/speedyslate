@@ -457,7 +457,7 @@ export class RecCropCleaner {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        if (visited[i] || lumas[i] >= 195) continue;
+        if (visited[i] || lumas[i] > 145) continue;
         let hasEnclosedNeighbor = false;
         for (let dy = -1; dy <= 1 && !hasEnclosedNeighbor; dy++) {
           for (let dx = -1; dx <= 1; dx++) {

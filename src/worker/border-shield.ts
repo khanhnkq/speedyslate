@@ -22,6 +22,30 @@ const medianSorted = (vals: number[]): number => {
   return vals[vals.length >> 1];
 };
 
+function isThinRimArc(
+  component: PerimeterComponent,
+  lumas: Uint8Array,
+  w: number,
+  innerRect: InnerTextRect,
+  spanX: number,
+  spanY: number
+): boolean {
+  if (!(component.touchTop || component.touchBot || component.touchLeft || component.touchRight) || component.pixels.length < 16 || Math.max(spanX, spanY) < 12) return false;
+  let outside = 0;
+  const rows = new Map<number, number>(), cols = new Map<number, number>(), values: number[] = [];
+  for (const idx of component.pixels) {
+    const x = idx % w, y = (idx / w) | 0;
+    values.push(lumas[idx]);
+    if (x < innerRect.x0 || x >= innerRect.x1 || y < innerRect.y0 || y >= innerRect.y1) outside++;
+    rows.set(y, (rows.get(y) ?? 0) + 1); cols.set(x, (cols.get(x) ?? 0) + 1);
+  }
+  const med = medianSorted(values);
+  const thickness = Math.min(medianSorted([...rows.values()]), medianSorted([...cols.values()]));
+  const horizontalArc = (component.touchTop || component.touchBot) && spanX >= spanY;
+  const verticalArc = !(component.touchTop || component.touchBot) && (component.touchLeft || component.touchRight) && spanY >= spanX;
+  return outside >= 6 && med <= 95 && thickness <= 7 && (horizontalArc || verticalArc);
+}
+
 function extractComponent(
   startIdx: number, w: number, h: number, y0: number, y1: number, dilMargin: number,
   visited: Uint8Array, queue: Int32Array, isCand: (idx: number) => boolean
@@ -215,6 +239,38 @@ export function computeCurvedBorderShield(
     const isSideWall = !isThroughStroke && ((c.minY <= gapTopY && c.maxY >= gapBotY) || ((c.touchLeft || c.touchRight) && spanY >= Math.max(10, rectH * 0.45)));
     const isCornerBridge = spanX >= 8 && spanY >= 8 && ((c.touchTop && (c.touchLeft || c.touchRight) && c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.touchBot && (c.touchLeft || c.touchRight) && c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1));
     const isArchWall = (c.touchLeft && c.touchRight) || ((c.touchTop || c.touchBot) && spanX >= Math.max(24, w * 0.48) && ((c.hitsGapTop && c.maxY >= innerRect.y0 - dilMargin) || (c.hitsGapBot && c.minY <= innerRect.y1 + dilMargin - 1)));
+    if (
+      localBg > 150 &&
+      !isThroughStroke &&
+      !isSideWall &&
+      !isCornerBridge &&
+      !isArchWall &&
+      isThinRimArc(c, lumas, w, innerRect, spanX, spanY)
+    ) {
+      for (const idx of c.pixels) {
+        const x = idx % w;
+        const y = (idx / w) | 0;
+        if (x < innerRect.x0 || x >= innerRect.x1 || y < innerRect.y0 || y >= innerRect.y1) {
+          shield[idx] = 1;
+          continue;
+        }
+        let blocked = false;
+        for (let dy = -2; dy <= 2 && !blocked; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const neighbor = ny * w + nx;
+            if (localBg >= 235 ? tm[neighbor] > 0.45 : lumas[neighbor] >= localBg + 22) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (!blocked && (localBg >= 235 || tm[idx] <= 0.7)) shield[idx] = 1;
+      }
+      continue;
+    }
     if (isThroughStroke) {
       for (const idx of c.pixels) {
         const px = idx % w, py = (idx / w) | 0;

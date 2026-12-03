@@ -115,3 +115,84 @@ export function refineFuchidoriMask(
   }
   return { mask: out, isFuchidori: true };
 }
+
+export function extractDarkBgFuchidoriMask(
+  lumas: Uint8Array,
+  localBg: number,
+  innerRect: InnerTextRect | undefined,
+  w: number,
+  h: number,
+  boxH: number
+): Uint8Array | null {
+  if (!innerRect || localBg > 135 || w <= 0 || h <= 0 || lumas.length < w * h) return null;
+  const x0 = Math.max(0, Math.min(w, innerRect.x0));
+  const y0 = Math.max(0, Math.min(h, innerRect.y0));
+  const x1 = Math.max(x0, Math.min(w, innerRect.x1));
+  const y1 = Math.max(y0, Math.min(h, innerRect.y1));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const total = w * h;
+  const seeds: number[] = [], haloPixels = new Uint8Array(total);
+  let totalDark = 0, haloSeeds = 0, haloCount = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const idx = y * w + x, luma = lumas[idx];
+      if (luma > Math.min(80, localBg - 5)) continue;
+      totalDark++;
+      let touchesHalo = false;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) continue;
+          const neighbor = ny * w + nx;
+          if (lumas[neighbor] < 205 || haloPixels[neighbor]) continue;
+          haloPixels[neighbor] = 1;
+          haloCount++;
+          touchesHalo = true;
+        }
+      }
+      if (touchesHalo) { seeds.push(idx); haloSeeds++; }
+    }
+  }
+  if (haloSeeds < 8 || haloCount < 12 || !totalDark || haloSeeds / totalDark < 0.15) return null;
+  const darkX0 = Math.max(0, x0 - 2), darkY0 = Math.max(0, y0 - 2);
+  const darkX1 = Math.min(w, x1 + 2), darkY1 = Math.min(h, y1 + 2);
+  const darkMask = new Uint8Array(total), queue = new Int32Array(total);
+  let head = 0, tail = 0;
+  for (const idx of seeds) if (!darkMask[idx]) { darkMask[idx] = 1; queue[tail++] = idx; }
+  while (head < tail) {
+    const idx = queue[head++], x = idx % w, y = (idx / w) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < darkX0 || nx >= darkX1 || ny < darkY0 || ny >= darkY1) continue;
+        const next = ny * w + nx;
+        if (!darkMask[next] && lumas[next] <= 95) { darkMask[next] = 1; queue[tail++] = next; }
+      }
+    }
+  }
+  const out = darkMask.slice(), haloX0 = Math.max(0, x0 - 4), haloY0 = Math.max(0, y0 - 4);
+  const haloX1 = Math.min(w, x1 + 4), haloY1 = Math.min(h, y1 + 4);
+  const maxR = Math.min(6, Math.max(4, Math.round(boxH * 0.16))), distance = new Int8Array(total).fill(-1);
+  head = 0; tail = 0;
+  for (let i = 0; i < total; i++) if (darkMask[i]) { distance[i] = 0; queue[tail++] = i; }
+  while (head < tail) {
+    const idx = queue[head++], x = idx % w, y = (idx / w) | 0;
+    const nextDistance = distance[idx] + 1;
+    if (nextDistance > maxR) continue;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < haloX0 || nx >= haloX1 || ny < haloY0 || ny >= haloY1) continue;
+        const next = ny * w + nx;
+        if (distance[next] >= 0 || lumas[next] < 190) continue;
+        distance[next] = nextDistance; out[next] = 1; queue[tail++] = next;
+      }
+    }
+  }
+  return out;
+}

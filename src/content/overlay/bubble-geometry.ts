@@ -20,15 +20,16 @@ export class BubbleGeometry {
   private static clampHeightPreservingCenter(
     topPct: number,
     heightPct: number,
-    maxAllowedHeightPct: number
+    maxAllowedHeightPct: number,
+    minMarginY: number
   ): { topPct: number; heightPct: number } {
     if (heightPct <= maxAllowedHeightPct) {
       return { topPct, heightPct };
     }
     const midY = topPct + heightPct / 2;
     const clampedTop = Math.max(
-      0.5,
-      Math.min(99.5 - maxAllowedHeightPct, midY - maxAllowedHeightPct / 2)
+      minMarginY,
+      Math.min(100 - minMarginY - maxAllowedHeightPct, midY - maxAllowedHeightPct / 2)
     );
     return { topPct: clampedTop, heightPct: maxAllowedHeightPct };
   }
@@ -37,21 +38,31 @@ export class BubbleGeometry {
     leftPct: number,
     topPct: number,
     widthPct: number,
-    heightPct: number
+    heightPct: number,
+    natW: number,
+    natH: number
   ): { leftPct: number; topPct: number; widthPct: number; heightPct: number } {
-    const cx = Math.max(1, Math.min(99, leftPct + widthPct / 2));
-    const cy = Math.max(1, Math.min(99, topPct + heightPct / 2));
+    const minMarginX = Math.min(0.5, (2 / natW) * 100);
+    const minMarginY = Math.min(0.5, (2 / natH) * 100);
+    const minSizeX = Math.min(1, (12 / natW) * 100);
+    const minSizeY = Math.min(1, (12 / natH) * 100);
+    const minCx = minMarginX + minSizeX / 2;
+    const maxCx = 100 - minCx;
+    const minCy = minMarginY + minSizeY / 2;
+    const maxCy = 100 - minCy;
+    const cx = Math.max(minCx, Math.min(maxCx, leftPct + widthPct / 2));
+    const cy = Math.max(minCy, Math.min(maxCy, topPct + heightPct / 2));
 
-    const maxHalfW = Math.min(cx - 0.5, 99.5 - cx);
-    const maxHalfH = Math.min(cy - 0.5, 99.5 - cy);
+    const maxHalfW = Math.min(cx - minMarginX, 100 - minMarginX - cx);
+    const maxHalfH = Math.min(cy - minMarginY, 100 - minMarginY - cy);
     const halfW = Math.min(widthPct / 2, maxHalfW);
     const halfH = Math.min(heightPct / 2, maxHalfH);
 
-    let finalWidth = Math.min(99, Math.max(1, halfW * 2));
-    let finalLeft = Math.max(0.5, Math.min(99.5 - finalWidth, cx - finalWidth / 2));
+    const finalWidth = Math.min(100 - minMarginX * 2, Math.max(minSizeX, halfW * 2));
+    const finalLeft = Math.max(minMarginX, Math.min(100 - minMarginX - finalWidth, cx - finalWidth / 2));
 
-    let finalHeight = Math.min(99, Math.max(1, halfH * 2));
-    let finalTop = Math.max(0.5, Math.min(99.5 - finalHeight, cy - finalHeight / 2));
+    const finalHeight = Math.min(100 - minMarginY * 2, Math.max(minSizeY, halfH * 2));
+    const finalTop = Math.max(minMarginY, Math.min(100 - minMarginY - finalHeight, cy - finalHeight / 2));
 
     return { leftPct: finalLeft, topPct: finalTop, widthPct: finalWidth, heightPct: finalHeight };
   }
@@ -91,8 +102,8 @@ export class BubbleGeometry {
     if (item.normBox) {
       topPct = item.normBox.ymin / 10;
       leftPct = item.normBox.xmin / 10;
-      widthPct = Math.max(1, (item.normBox.xmax - item.normBox.xmin) / 10);
-      heightPct = Math.max(1, (item.normBox.ymax - item.normBox.ymin) / 10);
+      widthPct = (item.normBox.xmax - item.normBox.xmin) / 10;
+      heightPct = (item.normBox.ymax - item.normBox.ymin) / 10;
     } else if (isValidChamber && chamber) {
       const safe = item.safeTextBox;
       const enclosed = safe && safe.width >= 16 && safe.height >= 14 &&
@@ -127,7 +138,8 @@ export class BubbleGeometry {
       heightPct = (item.box.height / natH) * 100;
     }
 
-    const cappedBefore = this.clampHeightPreservingCenter(topPct, heightPct, maxAllowedHeightPct);
+    const minMarginY = Math.min(0.5, (2 / natH) * 100);
+    const cappedBefore = this.clampHeightPreservingCenter(topPct, heightPct, maxAllowedHeightPct, minMarginY);
     topPct = cappedBefore.topPct;
     heightPct = cappedBefore.heightPct;
 
@@ -151,7 +163,7 @@ export class BubbleGeometry {
     if (!isValidChamber) {
       const ellipseBoost = item.kind === 'free' || item.kind === 'sfx' ? 1 : 1.6;
       const padPixelX = (item.normBox ? 3 : 5) * ellipseBoost;
-      const padPixelY = (item.normBox ? 3 : 4) * ellipseBoost;
+      const padPixelY = natH >= natW * 5 ? 2 : (item.normBox ? 3 : 4) * ellipseBoost;
       const expandX = ((padPixelX * 2) / natW) * 100;
       const expandY = ((padPixelY * 2) / natH) * 100;
       leftPct -= expandX / 2;
@@ -160,12 +172,14 @@ export class BubbleGeometry {
       heightPct += expandY;
     }
 
-    const cappedAfter = this.clampHeightPreservingCenter(topPct, heightPct, maxAllowedHeightPct);
+    const cappedAfter = this.clampHeightPreservingCenter(topPct, heightPct, maxAllowedHeightPct, minMarginY);
     const finalBox = this.clampSymmetrically(
       leftPct,
       cappedAfter.topPct,
       widthPct,
-      cappedAfter.heightPct
+      cappedAfter.heightPct,
+      natW,
+      natH
     );
 
     return {

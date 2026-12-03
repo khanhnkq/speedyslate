@@ -8,7 +8,13 @@ import {
 } from './erase-mask-utils';
 import { InpaintSolver } from './inpaint-solver';
 import { PolygonDeskew } from './polygon-deskew';
-import { buildSiblingMask, evaluateFlatRing, evaluatePlaneRing, refineFuchidoriMask } from './fuchidori-mask';
+import {
+  buildSiblingMask,
+  evaluateFlatRing,
+  evaluatePlaneRing,
+  extractDarkBgFuchidoriMask,
+  refineFuchidoriMask
+} from './fuchidori-mask';
 import { PlaneFitFill } from './plane-fit-fill';
 import { StructureInpaint } from './structure-inpaint';
 
@@ -207,9 +213,14 @@ export class EraseMasker {
       );
     }
 
+    const darkBgFuchidoriMask = innerRect && localBg <= 135
+      ? extractDarkBgFuchidoriMask(lumas, localBg, innerRect, w, h, boxH)
+      : null;
     const filtered = filterMask(raw, w, h, total, true) ?? (EraseMasker.hasAny(raw) ? raw : null);
-    if (!filtered) return null;
-    const refined = refineFuchidoriMask(filtered, lumas, localBg, isBgLight, inside, borderShield, w, h, boxH);
+    if (!filtered && !darkBgFuchidoriMask) return null;
+    const refined = darkBgFuchidoriMask
+      ? { mask: darkBgFuchidoriMask, isFuchidori: true }
+      : refineFuchidoriMask(filtered!, lumas, localBg, isBgLight, inside, borderShield, w, h, boxH);
     const mask = refined.mask;
 
     // 5. Circular disk dilation (radius 3..5px) swallows 100% of anti-aliased grey
@@ -217,11 +228,13 @@ export class EraseMasker {
     const dilRadius = Math.max(3, InpaintSolver.computeDilationRadius(boxH));
     const dil = EraseMasker.dilateDisk(mask, w, h, refined.isFuchidori ? Math.min(2, dilRadius) : dilRadius);
     // Clip `dil` strictly inside per-row/per-col wall bounds and outside `borderShield`
-    for (let yy = 0; yy < h; yy++) {
-      const wl = rowWallLeft[yy], wr = rowWallRight[yy];
-      for (let xx = 0; xx < w; xx++) {
-        const i = yy * w + xx;
-        if (borderShield[i] || xx <= wl || xx >= wr || yy <= colWallTop[xx] || yy >= colWallBot[xx]) dil[i] = 0;
+    if (!darkBgFuchidoriMask) {
+      for (let yy = 0; yy < h; yy++) {
+        const wl = rowWallLeft[yy], wr = rowWallRight[yy];
+        for (let xx = 0; xx < w; xx++) {
+          const i = yy * w + xx;
+          if (borderShield[i] || xx <= wl || xx >= wr || yy <= colWallTop[xx] || yy >= colWallBot[xx]) dil[i] = 0;
+        }
       }
     }
     if (!EraseMasker.hasAny(dil)) return null;

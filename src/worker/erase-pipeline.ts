@@ -78,6 +78,13 @@ export function attachErasePatches(
         x1: item.box.x - srcX + item.box.width,
         y1: item.box.y - srcY + item.box.height
       };
+      const sx1 = srcX + srcW, sy1 = srcY + srcH;
+      const siblingBoxes = items.filter(other => other !== item && other.box.x < sx1 && other.box.x + other.box.width > srcX && other.box.y < sy1 && other.box.y + other.box.height > srcY).map(other => ({
+        x0: Math.max(0, other.box.x - srcX),
+        y0: Math.max(0, other.box.y - srcY),
+        x1: Math.min(srcW, other.box.x + other.box.width - srcX),
+        y1: Math.min(srcH, other.box.y + other.box.height - srcY)
+      }));
       const patch = EraseMasker.buildPatch(
         img,
         srcX,
@@ -86,7 +93,8 @@ export function attachErasePatches(
         textMap,
         canvas.width,
         localQuad,
-        innerRect
+        innerRect,
+        siblingBoxes
       );
       if (patch) item.erasePatch = patch;
     } catch {

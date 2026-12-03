@@ -8,7 +8,8 @@ import {
 } from './erase-mask-utils';
 import { InpaintSolver } from './inpaint-solver';
 import { PolygonDeskew } from './polygon-deskew';
-import { evaluateFlatRing, refineFuchidoriMask } from './fuchidori-mask';
+import { buildSiblingMask, evaluateFlatRing, evaluatePlaneRing, refineFuchidoriMask } from './fuchidori-mask';
+import { PlaneFitFill } from './plane-fit-fill';
 import { StructureInpaint } from './structure-inpaint';
 
 export type { InnerTextRect };
@@ -32,7 +33,8 @@ export class EraseMasker {
     textMap?: Float32Array,
     textMapW?: number,
     localQuad?: [number, number][],
-    innerRect?: InnerTextRect
+    innerRect?: InnerTextRect,
+    siblingBoxes?: InnerTextRect[]
   ): ErasePatchDbg | null {
     const w = img.width;
     const h = img.height;
@@ -228,7 +230,8 @@ export class EraseMasker {
     // filter out border/neighbor-line ink outliers (`|luma - localBg| <= 35`) so
     // lines near a bubble wall still get spotless uniform paper fill instead of grey Telea streaks!
     const ringOuter = EraseMasker.dilateDisk(dil, w, h, 3);
-    const flatEval = evaluateFlatRing(data, lumas, dil, ringOuter, borderShield, { rowWallLeft, rowWallRight, colWallTop, colWallBot }, w, h);
+    const siblingMask = buildSiblingMask(w, h, siblingBoxes, innerRect);
+    const flatEval = evaluateFlatRing(data, lumas, dil, ringOuter, borderShield, { rowWallLeft, rowWallRight, colWallTop, colWallBot }, w, h, siblingMask);
     if (flatEval.flat) {
           const out = new Uint8ClampedArray(total * 4);
           const { r, g, b, std } = flatEval.flat;
@@ -240,7 +243,21 @@ export class EraseMasker {
           return { x, y, width: w, height: h, pixels: out, dbg: { path: 'flat', std, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: 0 } };
     }
 
-    const { pixels: inpainted, bridgeCount } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 4);
+    const planeEval = evaluatePlaneRing(data, dil, ringOuter, borderShield, { rowWallLeft, rowWallRight, colWallTop, colWallBot }, w, h, siblingMask);
+    if (planeEval) {
+      const out = new Uint8ClampedArray(total * 4);
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+        const i = yy * w + xx; if (!dil[i]) continue;
+        const [r, g, b] = PlaneFitFill.samplePlaneRgb(planeEval.plane, xx, yy), p = i * 4;
+        out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
+      }
+      for (let yy = 1; yy < h - 1; yy++) for (let xx = 1; xx < w - 1; xx++) {
+        const i = yy * w + xx; if (!dil[i] || mask[i] || (siblingMask?.[i])) continue;
+        if (!dil[i - 1] || !dil[i + 1] || !dil[i - w] || !dil[i + w]) out[i * 4 + 3] = 190;
+      }
+      return { x, y, width: w, height: h, pixels: out, dbg: { path: 'plane', std: planeEval.plane.rmse, guided: guidedActive, tmMax, ringOutlierRatio: flatEval.outlierRatio, structureBridges: 0 } };
+    }
+    const { pixels: inpainted, bridgeCount } = StructureInpaint.inpaintWithStructure(data, mask, dil, w, h, 3, siblingMask);
     return {
       x,
       y,

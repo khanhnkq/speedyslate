@@ -36,11 +36,18 @@ function polygonInteriorWidth(kind: 'hex' | 'diamond', y: number): number {
   return Math.max(...xs) - Math.min(...xs);
 }
 function expectPolygonFit(kind: 'hex' | 'diamond', safe: { x: number; y: number; width: number; height: number }, lines: string[], fontSize: number) {
-  const padY = 2, lineH = fontSize * 1.26, innerH = Math.max(12, safe.height - padY * 2);
+  const padY = 2, lineH = fontSize * 1.24, innerH = Math.max(12, safe.height - padY * 2);
   const startY = safe.y + padY + (innerH - lines.length * lineH) / 2;
   lines.forEach((line, idx) => {
     const yTop = startY + idx * lineH, yMid = yTop + lineH * 0.5, yBot = yTop + lineH;
-    for (const y of [yTop, yMid, yBot]) expect(measure(line, fontSize)).toBeLessThanOrEqual(polygonInteriorWidth(kind, y) - 8);
+    for (const y of [yTop, yMid, yBot]) {
+      const width = measure(line, fontSize), interior = polygonInteriorWidth(kind, y);
+      const leftEdge = (360 - interior) / 2, rightEdge = leftEdge + interior;
+      const trueLeftAtY = leftEdge, trueRightAtY = rightEdge;
+      const textLeft = (360 - width) / 2, textRight = textLeft + width;
+      expect(textLeft - trueLeftAtY).toBeGreaterThanOrEqual(4);
+      expect(trueRightAtY - textRight).toBeGreaterThanOrEqual(4);
+    }
   });
 }
 
@@ -71,7 +78,7 @@ describe('real chamber shape fitting', () => {
   it('splits unbreakable words to fit every shaped chord', () => {
     const widthProfile = Array(12).fill(0.2);
     const fit = TextAutoFitter.fitDialogue(100, 100, 'supercalifragilisticexpialidocious', { widthProfile, measureWidth: measure });
-    const limit = (100 - 4) * 0.2 + 0.5;
+    const limit = (100 - 4) * 0.2;
     expect(fit.lines.length).toBeGreaterThan(1);
     fit.lines.forEach((line) => expect(measure(line, fit.fontSize)).toBeLessThanOrEqual(limit));
   });

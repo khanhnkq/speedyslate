@@ -10,14 +10,51 @@ export interface FlatRingEval {
   outlierRatio: number;
 }
 
+import { ColorPlane, PlaneFitFill } from './plane-fit-fill';
+import { InnerTextRect } from './border-shield';
+
+export function buildSiblingMask(w: number, h: number, siblingBoxes?: InnerTextRect[], innerRect?: InnerTextRect): Uint8Array | undefined {
+  if (!siblingBoxes?.length) return undefined;
+  const mask = new Uint8Array(w * h);
+  for (const sb of siblingBoxes) {
+    const x0 = Math.max(0, Math.floor(sb.x0 - 2)), y0 = Math.max(0, Math.floor(sb.y0 - 2));
+    const x1 = Math.min(w - 1, Math.ceil(sb.x1 + 2)), y1 = Math.min(h - 1, Math.ceil(sb.y1 + 2));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (innerRect && x > innerRect.x0 && x < innerRect.x1 && y > innerRect.y0 && y < innerRect.y1) continue;
+      mask[y * w + x] = 1;
+    }
+  }
+  return mask;
+}
+
+export function evaluatePlaneRing(data: Uint8ClampedArray, dil: Uint8Array, ringOuter: Uint8Array, borderShield: Uint8Array, walls: WallBounds, w: number, h: number, siblingMask?: Uint8Array): { plane: ColorPlane; outlierRatio: number } | null {
+  const ringMask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (ringOuter[i] && !dil[i] && !borderShield[i] && !siblingMask?.[i] && x > walls.rowWallLeft[y] && x < walls.rowWallRight[y] && y > walls.colWallTop[x] && y < walls.colWallBot[x]) ringMask[i] = 1;
+  }
+  const plane = PlaneFitFill.fitColorPlane(data, ringMask, w, h);
+  if (!plane || plane.rmse > 8.5) return null;
+  let n = 0, outliers = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!ringMask[i]) continue;
+    n++; const p = i * 4;
+    const r = plane.r0 + plane.rx * x + plane.ry * y, g = plane.g0 + plane.gx * x + plane.gy * y, b = plane.b0 + plane.bx * x + plane.by * y;
+    if (Math.max(Math.abs(data[p] - r), Math.abs(data[p + 1] - g), Math.abs(data[p + 2] - b)) > 22) outliers++;
+  }
+  const outlierRatio = n ? outliers / n : 1;
+  return outlierRatio < 0.04 ? { plane, outlierRatio } : null;
+}
+
 export function evaluateFlatRing(
   data: Uint8ClampedArray, lumas: Uint8Array, dil: Uint8Array, ringOuter: Uint8Array,
-  borderShield: Uint8Array, walls: WallBounds, w: number, h: number
+  borderShield: Uint8Array, walls: WallBounds, w: number, h: number, siblingMask?: Uint8Array
 ): FlatRingEval {
   const inds: number[] = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x;
-    if (ringOuter[i] && !dil[i] && !borderShield[i] && x > walls.rowWallLeft[y] && x < walls.rowWallRight[y] && y > walls.colWallTop[x] && y < walls.colWallBot[x]) inds.push(i);
+    if (ringOuter[i] && !dil[i] && !borderShield[i] && !siblingMask?.[i] && x > walls.rowWallLeft[y] && x < walls.rowWallRight[y] && y > walls.colWallTop[x] && y < walls.colWallBot[x]) inds.push(i);
   }
   if (inds.length < 12) return { flat: null, outlierRatio: 1 };
   const vals = inds.map(i => lumas[i]).sort((a, b) => a - b);
@@ -36,7 +73,7 @@ export function evaluateFlatRing(
   const std = Math.sqrt(Math.max(0, sql / n - mean * mean));
   const maxRgbStd = Math.max(...[[sr, sqr], [sg, sqg], [sb, sqb]].map(([sum, sq]) => Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2))));
   const outlierRatio = outliers / n, edgeRatio = edgeN ? edges / edgeN : 1;
-  if (outlierRatio < 0.03 && std < 10 && maxRgbStd < 11 && edgeRatio < 0.05) return { flat: { r: sr / n, g: sg / n, b: sb / n, std }, outlierRatio };
+  if (outlierRatio < 0.03 && std < 4 && maxRgbStd < 6 && edgeRatio < 0.05) return { flat: { r: sr / n, g: sg / n, b: sb / n, std }, outlierRatio };
   return { flat: null, outlierRatio };
 }
 

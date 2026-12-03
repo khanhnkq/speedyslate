@@ -7,11 +7,29 @@ interface Corridor { a: Run; b: Run; axis: boolean }
 /** Reconstructs matched structural strokes over a clean Telea background. */
 export class StructureInpaint {
   public static inpaintWithStructure(data: Uint8ClampedArray, mask: Uint8Array, dil: Uint8Array,
-    w: number, h: number, teleaRadius = 3): { pixels: Uint8ClampedArray; bridgeCount: number } {
+    w: number, h: number, teleaRadius = 3, siblingMask?: Uint8Array): { pixels: Uint8ClampedArray; bridgeCount: number } {
     const bgData = new Uint8ClampedArray(data);
+    if (siblingMask) {
+      const ring = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x; if (dil[i]) { ring[i] = 1; continue; }
+        for (let dy = -3; dy <= 3 && !ring[i]; dy++) for (let dx = -3; dx <= 3; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (dx * dx + dy * dy <= 9 && nx >= 0 && nx < w && ny >= 0 && ny < h && dil[ny * w + nx]) { ring[i] = 1; break; }
+        }
+      }
+      const channels = [[], [], []] as number[][];
+      for (let i = 0; i < w * h; i++) if (ring[i] && !dil[i] && !siblingMask[i]) {
+        const p = i * 4; channels[0].push(data[p]); channels[1].push(data[p + 1]); channels[2].push(data[p + 2]);
+      }
+      const med = channels.map(values => { values.sort((a, b) => a - b); return values.length ? values[values.length >> 1] : 220; });
+      for (let i = 0; i < w * h; i++) if (siblingMask[i] && !dil[i]) {
+        const p = i * 4; bgData[p] = med[0]; bgData[p + 1] = med[1]; bgData[p + 2] = med[2];
+      }
+    }
     const corridors = [
-      ...StructureInpaint.findCorridors(data, bgData, dil, w, h, false, teleaRadius),
-      ...StructureInpaint.findCorridors(data, bgData, dil, w, h, true, teleaRadius),
+      ...StructureInpaint.findCorridors(bgData, bgData, dil, w, h, false, teleaRadius),
+      ...StructureInpaint.findCorridors(bgData, bgData, dil, w, h, true, teleaRadius),
     ];
     const pixels = InpaintSolver.teleaInpaint(bgData, dil, dil, w, h, teleaRadius);
     for (const corridor of corridors) StructureInpaint.paintCorridor(pixels, dil, w, h, corridor);

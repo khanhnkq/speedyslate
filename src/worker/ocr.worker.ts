@@ -313,6 +313,7 @@ self.onmessage = (e: MessageEvent<WorkerMessageInWithReqId>) => {
                 (sameClusterNonGapTexts.length > 0 && ((d.confidence ?? 0) < 0.92 || d.originalText.trim().length <= 3) &&
                   BorderlessTextGate.isScriptMismatch(d.originalText, sameClusterNonGapTexts)))) return false;
               if (!translateSfx && SfxGate.isBurstOnomatopoeia(fullPageImg, d)) return false;
+              if (!translateSfx && BorderlessTextGate.isPageScriptSfxOutlier(d, rawDialogues)) return false;
               if (!translateSfx) {
                 const inCleanBubble = d.kind !== 'free' && (SfxGate.hasFlatNeutralInterior(fullPageImg, d.box) || SfxGate.isCleanFlatBackground(fullPageImg, d.box));
                 if (!BorderlessTextGate.shouldKeepBorderlessItem(fullPageImg, d, inCleanBubble)) return false;

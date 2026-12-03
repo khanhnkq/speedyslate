@@ -4,6 +4,7 @@ import { BubbleWallDetector, PagePixelBuffer } from './bubble-wall-detector';
 import { VerticalText } from './vertical-text';
 import { OcrNoiseFilter } from './ocr-noise-filter';
 import { ReadingOrderSorter } from './reading-order';
+import { checkHorizontalLineStacking, hasRimStraddleSeparation } from './line-grouping-utils';
 
 /**
  * Aggregates individual text lines into unified dialogue bubbles
@@ -11,13 +12,6 @@ import { ReadingOrderSorter } from './reading-order';
  * Following Single Responsibility Principle (SRP).
  */
 export class BubbleAggregator {
-  /**
-   * Groups text lines that belong to the SAME comic speech bubble.
-   * Horizontal lines use font-height consistency, bounded vertical gaps, and horizontal alignment.
-   * Vertical CJK columns (`isVertical`) group by font-width consistency, bounded horizontal gaps,
-   * and vertical alignment, then join text right-to-left.
-   * Guarantees that separate speech bubbles are never merged into one giant cluster.
-   */
   public static aggregateDialogues(
     items: DialogueItem[],
     imageWidth: number,
@@ -64,10 +58,16 @@ export class BubbleAggregator {
     for (const d of byLen) {
       const isDuplicate = deduped.some((existing) => {
         const iou = this.calculateIoU(existing.box, d.box);
-        if (iou > 0.45) return true;
-
         const textA = existing.originalText.toLowerCase().replace(/[^a-z0-9]/g, '');
         const textB = d.originalText.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (iou > 0.72) return true;
+        if (iou > 0.45) {
+          if (!textA || !textB) return false;
+          if (textA === textB || textA.includes(textB) || textB.includes(textA)) return true;
+          const [shorter, longer] = textA.length >= textB.length ? [textB, textA] : [textA, textB];
+          if (this.lcsRatio(shorter, longer) >= 0.35) return true;
+          return false;
+        }
         if (!textA || !textB) return false;
         if (iou > 0.20 && (textA === textB || textA.includes(textB) || textB.includes(textA))) {
           return true;
@@ -140,20 +140,16 @@ export class BubbleAggregator {
             continue;
           }
 
-          // 1. Font-size / Line-height consistency (lines in the same bubble have similar font size)
-          const hRatio = Math.min(lastBox.height, candBox.height) / Math.max(lastBox.height, candBox.height);
-          if (hRatio < 0.38) continue;
-
-          // 2. Vertical gap: default 1.85x; relax up to 2.65x for aligned dialogue lines in a uniform bubble
-          const lineMaxH = Math.max(lastBox.height, candBox.height);
-          const verticalGap = candBox.y - (lastBox.y + lastBox.height);
-          const maxAllowedGap = lineMaxH * 1.85;
-          const relaxedMaxGap = lineMaxH * 2.65;
           const sameCluster =
             lastLine.bubbleClusterId !== undefined &&
             lastLine.bubbleClusterId === candidate.bubbleClusterId;
-          if (verticalGap < -lastBox.height * 0.5 || verticalGap > relaxedMaxGap) continue;
-          if (verticalGap > maxAllowedGap && !pageImg && !sameCluster) continue;
+          const stacking = checkHorizontalLineStacking(
+            lastBox,
+            candBox,
+            sameCluster,
+            Boolean(pageImg)
+          );
+          if (!stacking.ok) continue;
 
           // 3. Horizontal overlap and center alignment
           const xOverlap = Math.max(
@@ -171,13 +167,16 @@ export class BubbleAggregator {
           const isAligned = overlapRatio >= 0.25 || centerDiffRatio <= 0.45;
           if (!isAligned) continue;
 
-          if (verticalGap > maxAllowedGap) {
+          if (stacking.needsTightAlign) {
             const tightlyAligned = overlapRatio >= 0.4 || centerDiffRatio <= 0.25;
             const bothDialogue = lastLine.kind === 'dialogue' && candidate.kind === 'dialogue';
             if (!tightlyAligned || !bothDialogue) continue;
           }
 
-          if (pageImg && BubbleWallDetector.hasHorizontalWallBetween(pageImg, lastBox, candBox)) {
+          if (pageImg && (
+            BubbleWallDetector.hasHorizontalWallBetween(pageImg, lastBox, candBox)
+            || hasRimStraddleSeparation(pageImg, lastBox, candBox)
+          )) {
             continue;
           }
 

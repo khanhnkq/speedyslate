@@ -7,6 +7,32 @@ const luma = (d: Uint8ClampedArray, i: number) => (d[i] * 77 + d[i + 1] * 150 + 
 
 /** Filters non-bubble OCR candidates using their visual stroke and script context. */
 export class BorderlessTextGate {
+  public static isPageScriptSfxOutlier(item: DialogueItem, pageItems: DialogueItem[]): boolean {
+    const text = item.originalText.trim();
+    const cjkCount = (text.match(CJK) || []).length;
+    const latinCount = (text.match(/[A-Za-z]/g) || []).length;
+    if (cjkCount < 1 || cjkCount > 2 || latinCount > 0) return false;
+
+    let latinLines = 0;
+    let multiCjkLines = 0;
+    for (const pageItem of pageItems) {
+      if (pageItem === item) continue;
+      const t = pageItem.originalText.trim();
+      const cjk = (t.match(CJK) || []).length;
+      if (
+        (((t.match(/[A-Za-z]{2,}/g) || []).length >= 2)
+          || ((t.match(/[A-Za-z]/g) || []).length >= 4))
+        && cjk === 0
+      ) {
+        latinLines++;
+      }
+      if (cjk >= 2 && (t.match(/[A-Za-z]/g) || []).length === 0) {
+        multiCjkLines++;
+      }
+    }
+    return latinLines >= 3 && multiCjkLines === 0;
+  }
+
   public static isPlausibleBorderlessDialogue(img: PagePixelBuffer, box: BoundingBox): boolean {
     const effH = box.quad
       ? Math.hypot(box.quad[3][0] - box.quad[0][0], box.quad[3][1] - box.quad[0][1])

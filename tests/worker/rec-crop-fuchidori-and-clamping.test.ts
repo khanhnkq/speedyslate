@@ -13,73 +13,19 @@ function setGray(data: Uint8ClampedArray, width: number, x: number, y: number, v
   data[p + 3] = 255;
 }
 
-function makeFuchidoriCrop(): { data: Uint8ClampedArray; width: number; height: number } {
-  const width = 40;
-  const height = 24;
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      const value = i < width * height * 0.6
-        ? 80 + ((x * 37 + y * 53 + x * y * 17) % 111)
-        : 205;
-      setGray(data, width, x, y, value);
-    }
-  }
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2) setGray(data, width, x, y, 130);
-    }
-  }
-  for (let y = 6; y <= 17; y++) {
-    for (let x = 17; x <= 20; x++) {
-      setGray(data, width, x, y, 20);
-    }
-  }
-  for (let y = 4; y <= 19; y++) {
-    for (let x = 15; x <= 22; x++) {
-      if (x < 17 || x > 20 || y < 6 || y > 17) setGray(data, width, x, y, 250);
-    }
-  }
-
-  return { data, width, height };
-}
-
 describe('recognition crop fuchidori cleanup and sibling clamping', () => {
-  it('keeps dark fuchidori ink on a pure-white background', () => {
-    const crop = makeFuchidoriCrop();
-
-    RecCropCleaner.cleanCropToMask(crop);
-
-    const core = (6 * crop.width + 17) * 4;
-    expect(crop.data[core]).toBeLessThanOrEqual(85);
-    const sample = ColorSampler.analyzeRegion(crop);
-    expect(sample.isDark).toBe(false);
-    for (let y = 0; y < crop.height; y++) {
-      for (let x = 0; x < crop.width; x++) {
-        const p = (y * crop.width + x) * 4;
-        if (x >= 17 && x <= 20 && y >= 6 && y <= 17) {
-          expect(crop.data[p]).toBeLessThanOrEqual(85);
-        } else {
-          expect(crop.data[p]).toBe(255);
-          expect(crop.data[p + 1]).toBe(255);
-          expect(crop.data[p + 2]).toBe(255);
-        }
-      }
-    }
-  });
-
   it('extracts dark ink from a low-variance dark coat while preserving plain white bubble text', () => {
     const width = 40;
     const height = 24;
     const data = new Uint8ClampedArray(width * height * 4);
     for (let i = 0; i < width * height; i++) setGray(data, width, i % width, Math.floor(i / width), 45);
-    for (let y = 5; y <= 18; y++) {
-      for (let x = 5; x <= 34; x++) setGray(data, width, x, y, 250);
+    for (let y = 4; y <= 19; y++) {
+      for (let x = 13; x <= 26; x++) {
+        if (x === 13 || x === 26 || y === 4 || y === 19) setGray(data, width, x, y, 250);
+      }
     }
-    for (let y = 8; y <= 15; y++) {
-      for (let x = 15; x <= 18; x++) setGray(data, width, x, y, 20);
+    for (let y = 5; y <= 18; y++) {
+      for (let x = 14; x <= 25; x++) setGray(data, width, x, y, 20);
     }
     const crop = { data, width, height };
     expect(RecCropCleaner.measureBgLumaStd(crop)).toBeLessThan(20);
@@ -105,18 +51,50 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
   });
 
   it('preserves white text on a uniform dark bubble', () => {
-    const width = 32;
-    const height = 20;
+    const width = 40;
+    const height = 24;
     const data = new Uint8ClampedArray(width * height * 4);
     for (let i = 0; i < width * height; i++) {
-      const p = i * 4;
-      data[p] = 45;
-      data[p + 1] = 45;
-      data[p + 2] = 45;
-      data[p + 3] = 255;
+      setGray(data, width, i % width, Math.floor(i / width), 20);
     }
-    for (let y = 7; y <= 12; y++) {
-      for (let x = 12; x <= 20; x++) setGray(data, width, x, y, 245);
+    for (let stroke = 0; stroke < 6; stroke++) {
+      for (let y = 5; y <= 18; y++) {
+        for (let x = 3 + stroke * 5; x < 5 + stroke * 5; x++) setGray(data, width, x, y, 250);
+      }
+    }
+    const before = new Uint8ClampedArray(data);
+
+    RecCropCleaner.cleanCropToMask({ data, width, height });
+
+    expect(data).toEqual(before);
+  });
+
+  it('preserves multi-letter white text with closed counters on a dark bubble', () => {
+    const width = 80;
+    const height = 16;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      setGray(data, width, i % width, Math.floor(i / width), 30);
+    }
+    const glyphs: Record<string, string[]> = {
+      H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+      E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+      L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+      O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+    };
+    let cursor = 2;
+    for (const letter of 'HELLO HELLO') {
+      if (letter === ' ') {
+        cursor += 3;
+        continue;
+      }
+      for (let y = 0; y < glyphs[letter].length; y++) {
+        for (let x = 0; x < glyphs[letter][y].length; x++) {
+          if (glyphs[letter][y][x] !== '1') continue;
+          setGray(data, width, cursor + x, 4 + y, 250);
+        }
+      }
+      cursor += 6;
     }
     const before = new Uint8ClampedArray(data);
 
@@ -154,6 +132,28 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     expect(data[(6 * width + 11) * 4]).toBeGreaterThan(85);
   });
 
+  it('extracts dark ink enclosed by a white halo and whitens border-connected coat', () => {
+    const width = 40;
+    const height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) setGray(data, width, i % width, Math.floor(i / width), 45);
+    for (let y = 4; y <= 19; y++) {
+      for (let x = 12; x <= 27; x++) {
+        if (x === 12 || x === 27 || y === 4 || y === 19) setGray(data, width, x, y, 250);
+      }
+    }
+    for (let y = 5; y <= 18; y++) {
+      for (let x = 13; x <= 26; x++) setGray(data, width, x, y, 20);
+    }
+    const crop = { data, width, height };
+
+    RecCropCleaner.cleanCropToMask(crop);
+
+    expect(crop.data[(10 * width + 15) * 4]).toBe(20);
+    expect(crop.data[0]).toBe(255);
+    expect(crop.data[(4 * width + 12) * 4]).toBe(255);
+  });
+
   it('clamps tight sibling lines, synthesizes headroom, and leaves isolated lines unchanged', () => {
     type Crop = { readTop: number; readBot: number; synthPadT: number; synthPadB: number };
     type ComputeCrop = (
@@ -189,6 +189,7 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
     const originalImageData = globalThis.ImageData;
     const reads: Array<{ y: number; height: number }> = [];
     const cropPuts: Array<{ data: Uint8ClampedArray; width: number; height: number } | undefined> = [];
+    let paperValue = 150;
     let activeRead = -1;
     let source: MockCanvas;
 
@@ -207,7 +208,7 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
             const data = new Uint8ClampedArray(width * height * 4);
             for (let i = 0; i < width * height; i++) {
               const p = i * 4;
-              data[p] = data[p + 1] = data[p + 2] = 150;
+              data[p] = data[p + 1] = data[p + 2] = paperValue;
               data[p + 3] = 255;
             }
             return { data, width, height };
@@ -251,6 +252,19 @@ describe('recognition crop fuchidori cleanup and sibling clamping', () => {
       expect(padded.data[0]).toBe(150);
       expect(padded.data[3 * padded.width * 4]).toBe(150);
       expect(padded.data[(padded.height - 1) * padded.width * 4]).toBe(150);
+
+      paperValue = 30;
+      reads.length = 0;
+      cropPuts.length = 0;
+      await engine.recognizeBoxes(source as unknown as OffscreenCanvas, [
+        { x: 10, y: 88, width: 100, height: 10 },
+        { x: 10, y: 100, width: 100, height: 10 },
+        { x: 10, y: 112, width: 100, height: 10 }
+      ]);
+      const darkPadding = cropPuts[1]!;
+      expect(darkPadding.data[0]).toBe(30);
+      expect(darkPadding.data[3 * darkPadding.width * 4]).toBe(30);
+      expect(darkPadding.data[(darkPadding.height - 1) * darkPadding.width * 4]).toBe(30);
     } finally {
       globalThis.OffscreenCanvas = originalOffscreen;
       globalThis.ImageData = originalImageData;

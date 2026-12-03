@@ -57,30 +57,6 @@ interface OtsuResult {
   hist: Int32Array;
 }
 
-function buildMaskIntegral(lumas: Uint8Array, width: number, height: number, threshold: number, atLeast: boolean): Int32Array {
-  const stride = width + 1;
-  const integral = new Int32Array(stride * (height + 1));
-  for (let y = 0; y < height; y++) {
-    let rowSum = 0;
-    for (let x = 0; x < width; x++) {
-      const value = lumas[y * width + x];
-      rowSum += atLeast ? Number(value >= threshold) : Number(value <= threshold);
-      integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + rowSum;
-    }
-  }
-  return integral;
-}
-
-function hasInRadius(integral: Int32Array, width: number, height: number, x: number, y: number, radius: number): boolean {
-  const stride = width + 1;
-  const left = Math.max(0, x - radius);
-  const right = Math.min(width, x + radius + 1);
-  const top = Math.max(0, y - radius);
-  const bottom = Math.min(height, y + radius + 1);
-  return integral[bottom * stride + right] - integral[top * stride + right] -
-    integral[bottom * stride + left] + integral[top * stride + left] > 0;
-}
-
 /**
  * Pure pixel-level helpers for preparing OCR recognition crops:
  * Otsu background/ink separation, horizontal/vertical ink-bound tightening,
@@ -398,52 +374,103 @@ export class RecCropCleaner {
 
   private static isDarkInkInWhiteHalo(img: PixelRegion, lumas: Uint8Array): boolean {
     const { width: w, height: h, data } = img;
-    const ring: number[] = [];
-    let darkCoreCount = 0;
+    const ringCounts = new Int32Array(256);
+    let ringCount = 0;
     let whiteHaloCount = 0;
     const total = w * h;
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        if (x < 2 || x >= w - 2 || y < 2 || y >= h - 2) ring.push(lumas[i]);
-        if (lumas[i] <= 70) darkCoreCount++;
-        if (lumas[i] >= 210) whiteHaloCount++;
+        if (x < 2 || x >= w - 2 || y < 2 || y >= h - 2) {
+          ringCounts[lumas[i]]++;
+          ringCount++;
+        }
+        if (lumas[i] >= 195) whiteHaloCount++;
       }
     }
 
-    if (ring.length === 0 || darkCoreCount < total * 0.02 || whiteHaloCount < total * 0.05) return false;
-    ring.sort((a, b) => a - b);
-    const mid = ring.length >> 1;
-    const ringMedian = ring.length % 2 ? ring[mid] : (ring[mid - 1] + ring[mid]) / 2;
+    if (ringCount === 0 || whiteHaloCount < total * 0.05) return false;
+    const lowerMid = (ringCount - 1) >> 1;
+    const upperMid = ringCount >> 1;
+    let lower = 0;
+    let upper = 0;
+    let lowerSet = false;
+    let cumulative = 0;
+    for (let value = 0; value < ringCounts.length; value++) {
+      cumulative += ringCounts[value];
+      if (cumulative > lowerMid && !lowerSet) {
+        lower = value;
+        lowerSet = true;
+      }
+      if (cumulative > upperMid) {
+        upper = value;
+        break;
+      }
+    }
+    const ringMedian = (lower + upper) / 2;
     if (ringMedian >= 190) return false;
 
-    const halo210 = buildMaskIntegral(lumas, w, h, 210, true);
-    let darkNearHalo = 0;
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+    const enqueue = (i: number) => {
+      if (visited[i] || lumas[i] >= 195) return;
+      visited[i] = 1;
+      queue[tail++] = i;
+    };
+
+    for (let y = 0; y < h; y++) {
+      enqueue(y * w);
+      if (w > 1) enqueue(y * w + w - 1);
+    }
+    for (let x = 1; x < w - 1; x++) {
+      enqueue(x);
+      if (h > 1) enqueue((h - 1) * w + x);
+    }
+
+    while (head < tail) {
+      const i = queue[head++];
+      const x = i % w;
+      const y = (i / w) | 0;
+      if (x > 0) enqueue(i - 1);
+      if (x + 1 < w) enqueue(i + 1);
+      if (y > 0) enqueue(i - w);
+      if (y + 1 < h) enqueue(i + w);
+    }
+
+    const enclosed = new Uint8Array(total);
+    let enclosedDarkCount = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (lumas[y * w + x] <= 70 && hasInRadius(halo210, w, h, x, y, 4)) darkNearHalo++;
+        const i = y * w + x;
+        if (!visited[i] && lumas[i] <= 85) {
+          enclosed[i] = 1;
+          enclosedDarkCount++;
+        }
       }
     }
-    if (darkNearHalo < darkCoreCount * 0.45) return false;
+    if (enclosedDarkCount < total * 0.025 || enclosedDarkCount < whiteHaloCount * 0.25) return false;
 
-    const halo205 = buildMaskIntegral(lumas, w, h, 205, true);
     const keep = new Uint8Array(total);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        if (lumas[i] > 85) continue;
-        let darkNeighbors = 0;
-        for (let dy = -1; dy <= 1; dy++) {
+        if (!enclosed[i]) continue;
+        let hasEnclosedNeighbor = false;
+        for (let dy = -1; dy <= 1 && !hasEnclosedNeighbor; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
             if (!dx && !dy) continue;
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-            if (lumas[ny * w + nx] <= 85) darkNeighbors++;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && enclosed[ny * w + nx]) {
+              hasEnclosedNeighbor = true;
+              break;
+            }
           }
         }
-        if (darkNeighbors && hasInRadius(halo205, w, h, x, y, 4)) keep[i] = 1;
+        if (hasEnclosedNeighbor) keep[i] = 1;
       }
     }
 

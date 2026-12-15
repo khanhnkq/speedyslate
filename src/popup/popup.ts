@@ -26,8 +26,11 @@ class PopupController {
   private selectTargetLang = document.getElementById('select-target-lang') as HTMLSelectElement;
   private inputTargetLang = document.getElementById('input-target-lang') as HTMLInputElement;
 
-  private backendPollTimer: ReturnType<typeof setInterval> | null = null;
-  private isWarmingUp = false;
+  private backendPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private isPollingDisposed = false;
+  private isPollingInFlight = false;
+  private warmupSeq = 0;
+  private activeWarmupSeq: number | null = null;
   private hasAutoWarmedUp = false;
   private displayPrefs = new DisplayPrefsController();
   private providerForm!: ProviderFormController;
@@ -100,56 +103,83 @@ class PopupController {
   }
 
   private triggerAutoWarmupIfNeeded(force = false): void {
-    if (this.isWarmingUp) return;
     if (!force) {
-      if (this.hasAutoWarmedUp || this.settings.translationMode === 'vision_ai' || !this.modelHub.isActiveModelReady()) {
+      if (
+        this.activeWarmupSeq !== null ||
+        this.hasAutoWarmedUp ||
+        this.settings.translationMode === 'vision_ai' ||
+        !this.modelHub.isActiveModelReady()
+      ) {
         return;
       }
     }
-    this.isWarmingUp = true;
+    const seq = ++this.warmupSeq;
+    this.activeWarmupSeq = seq;
     this.hasAutoWarmedUp = true;
     this.renderBackendBadge('loading');
     browser.runtime
       .sendMessage({ action: 'WARMUP_OCR', ...(force ? { force: true } : {}) })
       .then((resp: any) => {
+        if (seq !== this.warmupSeq) return;
         this.renderBackendBadge(resp?.backend ?? 'idle');
       })
       .catch(() => {
+        if (seq !== this.warmupSeq) return;
         this.renderBackendBadge('idle');
       })
       .finally(() => {
-        this.isWarmingUp = false;
+        if (seq === this.activeWarmupSeq) {
+          this.activeWarmupSeq = null;
+        }
       });
   }
 
   private startBackendStatusPolling(): void {
+    this.isPollingDisposed = false;
+    const scheduleNext = () => {
+      if (this.isPollingDisposed) return;
+      this.backendPollTimer = setTimeout(() => {
+        this.backendPollTimer = null;
+        void refresh();
+      }, 3000);
+    };
+
     const refresh = async () => {
+      if (this.isPollingDisposed || this.isPollingInFlight) return;
+      this.isPollingInFlight = true;
       try {
         const resp: any = await browser.runtime.sendMessage({ action: 'GET_OCR_STATUS' });
         const backend = resp?.backend ?? 'idle';
-        if (backend === 'idle') {
-          if (this.isWarmingUp) {
-            this.renderBackendBadge('loading');
-          } else {
-            this.renderBackendBadge('idle');
-            this.triggerAutoWarmupIfNeeded(false);
-          }
+        if (this.activeWarmupSeq !== null) {
+          this.renderBackendBadge('loading');
+        } else if (backend === 'idle') {
+          this.renderBackendBadge('idle');
+          this.triggerAutoWarmupIfNeeded(false);
         } else {
           this.renderBackendBadge(backend);
         }
         await this.debugTab?.loadDebugLogs(false);
       } catch {
-        this.renderBackendBadge('idle');
+        if (this.activeWarmupSeq === null) {
+          this.renderBackendBadge('idle');
+        }
+      } finally {
+        this.isPollingInFlight = false;
+        scheduleNext();
       }
     };
-    refresh();
-    this.backendPollTimer = setInterval(refresh, 3000);
-    window.addEventListener('unload', () => {
+
+    const dispose = () => {
+      this.isPollingDisposed = true;
       if (this.backendPollTimer) {
-        clearInterval(this.backendPollTimer);
+        clearTimeout(this.backendPollTimer);
         this.backendPollTimer = null;
       }
-    });
+    };
+
+    window.addEventListener('unload', dispose);
+    window.addEventListener('pagehide', dispose);
+    void refresh();
   }
 
   private renderBackendBadge(backend: string): void {
@@ -202,15 +232,22 @@ class PopupController {
     this.webgpuToggle.addEventListener('change', async () => {
       this.settings.useWebGpu = this.webgpuToggle.checked;
       await StorageService.saveSettings(this.settings);
-      this.isWarmingUp = true;
+      const seq = ++this.warmupSeq;
+      this.activeWarmupSeq = seq;
       this.renderBackendBadge('loading');
       try {
         const resp: any = await browser.runtime.sendMessage({ action: 'SET_WEBGPU' });
-        this.renderBackendBadge(resp?.backend ?? 'idle');
+        if (seq === this.warmupSeq) {
+          this.renderBackendBadge(resp?.backend ?? 'idle');
+        }
       } catch {
-        this.renderBackendBadge('idle');
+        if (seq === this.warmupSeq) {
+          this.renderBackendBadge('idle');
+        }
       } finally {
-        this.isWarmingUp = false;
+        if (seq === this.activeWarmupSeq) {
+          this.activeWarmupSeq = null;
+        }
       }
     });
 

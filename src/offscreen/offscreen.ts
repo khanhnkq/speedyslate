@@ -131,6 +131,9 @@ async function ensureModel(modelId?: string, useWebGpu = true): Promise<OcrBacke
     lastRequestedUseWebGpu = useWebGpu;
     return activeBackend;
   } catch (err: any) {
+    currentModelId = null;
+    activeBackend = null;
+    lastRequestedUseWebGpu = null;
     DebugLogger.log('error', 'Offscreen:ensureModel', err.message, err);
     throw err;
   } finally {
@@ -193,19 +196,30 @@ self.addEventListener('unhandledrejection', (e) => {
 });
 
 async function handleOffscreenMessage(msg: any): Promise<any> {
+  if (msg?.action === 'OFFSCREEN_GET_STATUS') {
+    return {
+      success: true,
+      backend: activeBackend ?? 'idle',
+      modelId: currentModelId,
+      useWebGpu: lastRequestedUseWebGpu,
+      initializing: isInitializing
+    };
+  }
+
   return new Promise<any>((resolve) => {
     offscreenQueue = offscreenQueue.then(async () => {
       try {
         switch (msg.action) {
           case 'OFFSCREEN_INIT_MODEL': {
-            const backend = await ensureModel(msg.modelId, msg.useWebGpu ?? true);
+            const requestedWebGpu = typeof msg?.useWebGpu === 'boolean' ? msg.useWebGpu : true;
+            const backend = await ensureModel(msg.modelId, requestedWebGpu);
             resolve({ success: true, backend });
             break;
           }
 
           case 'OFFSCREEN_PROCESS_IMAGE': {
             const targetModelId = msg.modelId || currentModelId;
-            const requestedWebGpu = msg.useWebGpu ?? true;
+            const requestedWebGpu = typeof msg?.useWebGpu === 'boolean' ? msg.useWebGpu : true;
             if (
               !currentModelId ||
               !activeBackend ||
@@ -226,17 +240,12 @@ async function handleOffscreenMessage(msg: any): Promise<any> {
             break;
           }
 
-          case 'OFFSCREEN_GET_STATUS': {
-            resolve({
-              success: true,
-              backend: activeBackend ?? 'idle',
-              modelId: currentModelId,
-              useWebGpu: lastRequestedUseWebGpu
-            });
-            break;
-          }
-
           case 'OFFSCREEN_RESET': {
+            const resetErr = new Error('Offscreen OCR worker reset');
+            for (const [, cb] of pendingCallbacks) {
+              cb.reject(resetErr);
+            }
+            pendingCallbacks.clear();
             if (worker) {
               worker.terminate();
               worker = null;

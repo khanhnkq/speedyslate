@@ -5,7 +5,6 @@ import { FloatingHud } from './hud/hud';
 import { OverlayRenderer } from './overlay/overlay-renderer';
 import { OrderedTaskQueue, OcrTask, TranslationTask } from './priority-queue';
 import { ComicPanelAdapter } from './panel-adapter';
-import { ModelMissingBanner } from './missing-banner';
 import { DebugLogger } from '../shared/debug-logger';
 import { SafeMessenger } from './safe-messenger';
 import { TaskProcessor } from './task-processor';
@@ -13,6 +12,7 @@ import { SiteMatcher } from '../shared/site-matcher';
 import { CacheRestorer } from './cache-restorer';
 import { ChapterScanner } from './chapter-scanner';
 import { isScreenCropShortcut, ScreenCropOverlay } from './screen-crop';
+import { OcrWarmupCoordinator } from './ocr-warmup-coordinator';
 
 class SpeedySlateContentApp {
   private settings!: ExtensionSettings;
@@ -23,11 +23,13 @@ class SpeedySlateContentApp {
   private scanner!: ChapterScanner;
   private screenCrop!: ScreenCropOverlay;
   private cropKeyListener: ((e: KeyboardEvent) => void) | null = null;
-  private pageShowListener: ((e: PageTransitionEvent) => void) | null = null;
   private images: HTMLImageElement[] = [];
   private completedImages = new Set<HTMLImageElement>();
-  private isModelReady: boolean = false;
-  private warmupInFlight: Promise<void> | null = null;
+  private warmupCoordinator = new OcrWarmupCoordinator({
+    hasEligibleImages: () => this.images.length > 0,
+    getSettings: () => this.settings,
+    onLog: (msg, isErr) => this.hud?.log(msg, isErr)
+  });
   private isStarted = false;
 
   public async init(): Promise<void> {
@@ -154,7 +156,7 @@ class SpeedySlateContentApp {
       onNewImagesDetected: (totalCount) => {
         this.hud?.updateStatus(this.completedImages.size, totalCount);
         this.hud?.log(`Da phat hien ${totalCount} trang truyen`);
-        this.warmupOcrInBackground();
+        this.warmupCoordinator.trigger();
         if (this.hud?.getState() === 'translating') {
           this.enqueueAllImages();
         } else {
@@ -164,7 +166,7 @@ class SpeedySlateContentApp {
       onImageVisible: (index, img) => this.ocrQueue.enqueue({ index, img }),
       onImageRecycled: (index, img) => {
         this.hud?.updateStatus(this.completedImages.size, this.images.length);
-        this.warmupOcrInBackground();
+        this.warmupCoordinator.trigger();
         if (this.hud?.getState() === 'translating') {
           this.ocrQueue.enqueue({ index, img });
         } else {
@@ -185,13 +187,10 @@ class SpeedySlateContentApp {
       }
     };
     window.addEventListener('keydown', this.cropKeyListener, true);
-    this.pageShowListener = (e: PageTransitionEvent) => {
-      if (e.persisted) this.warmupOcrInBackground();
-    };
-    window.addEventListener('pageshow', this.pageShowListener);
+    this.warmupCoordinator.attachPageShow();
 
     await this.restoreCachedTranslations();
-    await this.checkModelStatusFromBackground(false);
+    await this.warmupCoordinator.checkModelStatus(false);
 
     if (this.completedImages.size < this.images.length) {
       this.hud?.log(`Sẵn sàng dịch. Tìm thấy ${this.images.length} trang truyện`);
@@ -235,9 +234,9 @@ class SpeedySlateContentApp {
       this.settings = await StorageService.getSettings();
     } catch {}
 
-    if (!this.isModelReady) {
-      await this.checkModelStatusFromBackground(true);
-      if (!this.isModelReady) {
+    if (!this.warmupCoordinator.isModelReady) {
+      await this.warmupCoordinator.checkModelStatus(true);
+      if (!this.warmupCoordinator.isModelReady) {
         this.hud?.setState('idle');
         return;
       }
@@ -259,41 +258,6 @@ class SpeedySlateContentApp {
     this.enqueueAllImages();
     this.ocrQueue.resume();
     this.translationQueue.resume();
-  }
-
-  private async checkModelStatusFromBackground(showBannerIfMissing: boolean): Promise<void> {
-    try {
-      const resp: any = await SafeMessenger.send({ action: 'CHECK_MODEL_STATUS' });
-      if (resp?.success && resp.status?.status === 'ready') {
-        this.isModelReady = true;
-        this.hud?.log('Model OCR da san sang');
-        this.warmupOcrInBackground();
-      } else {
-        this.isModelReady = false;
-        this.hud?.log('Chua tai model OCR. Mo popup tien ich de tai (~10MB)', true);
-        if (showBannerIfMissing) {
-          ModelMissingBanner.show();
-        }
-      }
-    } catch (err: any) {
-      this.hud?.log(`Loi kiem tra model: ${err.message}`, true);
-    }
-  }
-
-  private warmupOcrInBackground(): void {
-    if (!this.isModelReady || this.settings?.translationMode === 'vision_ai' || this.warmupInFlight) {
-      return;
-    }
-    this.warmupInFlight = SafeMessenger.send({ action: 'WARMUP_OCR' })
-      .then((resp: any) => {
-        if (resp?.backend === 'webgpu' || resp?.backend === 'wasm') {
-          this.hud?.log(`Model OCR da san sang (${resp.backend === 'webgpu' ? 'WebGPU' : 'WASM'})`);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        this.warmupInFlight = null;
-      });
   }
 
   private async restoreCachedTranslations(): Promise<void> {
@@ -324,10 +288,7 @@ class SpeedySlateContentApp {
       window.removeEventListener('keydown', this.cropKeyListener, true);
       this.cropKeyListener = null;
     }
-    if (this.pageShowListener) {
-      window.removeEventListener('pageshow', this.pageShowListener);
-      this.pageShowListener = null;
-    }
+    this.warmupCoordinator.detach();
     this.resetPageTranslations();
     this.hud?.destroy();
     this.hud = null;

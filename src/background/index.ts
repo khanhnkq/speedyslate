@@ -38,7 +38,7 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
 
       case 'WARMUP_OCR': {
         const settings = await StorageService.getSettings();
-        if (settings.translationMode === 'vision_ai' && !msg.force) {
+        if (settings.translationMode === 'vision_ai' && msg?.force !== true) {
           const backend = await ocrWorkerClient.syncBackendStatus();
           return { success: true, backend };
         }
@@ -71,7 +71,10 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
       case 'DELETE_MODEL': {
         if (msg.modelId) {
           await ModelDbService.deleteModel(msg.modelId);
-          if (ocrWorkerClient.currentModelId === msg.modelId) {
+          if (
+            ocrWorkerClient.currentModelId === msg.modelId ||
+            ocrWorkerClient.initializingModelId === msg.modelId
+          ) {
             await ocrWorkerClient.resetForBackendChange();
           }
         }

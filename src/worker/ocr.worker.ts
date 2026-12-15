@@ -20,8 +20,12 @@ ort.env.wasm.numThreads = (self as any).crossOriginIsolated
   ? Math.min(4, Math.max(1, ((self as any).navigator?.hardwareConcurrency ?? 2) - 1))
   : 1;
 ort.env.wasm.simd = true;
-if (ort.env.webgpu) {
-  ort.env.webgpu.powerPreference = 'high-performance';
+try {
+  if (ort.env.webgpu) {
+    ort.env.webgpu.powerPreference = 'high-performance';
+  }
+} catch {
+  // Ignore if ort.env.webgpu is frozen or unavailable
 }
 ort.env.logLevel = 'error';
 

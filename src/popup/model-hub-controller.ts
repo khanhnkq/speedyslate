@@ -174,10 +174,8 @@ export class ModelHubController {
       });
 
       this.activeModelId = preset.id;
-      await this.onModelSelectedCallback(preset.id);
       await this.render();
-
-      browser.runtime.sendMessage({ action: 'WARMUP_OCR' }).catch(() => {});
+      await this.onModelSelectedCallback(preset.id);
     } catch (err: any) {
       if (progressLabel) progressLabel.textContent = `Lỗi: ${err.message}`;
       setTimeout(() => this.render(), 2500);

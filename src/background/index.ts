@@ -31,11 +31,17 @@ async function handleBackgroundMessage(msg: any): Promise<any> {
       case 'PING':
         return { success: true, message: 'SpeedySlate Background Ready' };
 
-      case 'GET_OCR_STATUS':
-        return { success: true, backend: ocrWorkerClient.activeBackend ?? 'idle' };
+      case 'GET_OCR_STATUS': {
+        const backend = await ocrWorkerClient.syncBackendStatus();
+        return { success: true, backend };
+      }
 
       case 'WARMUP_OCR': {
         const settings = await StorageService.getSettings();
+        if (settings.translationMode === 'vision_ai' && !msg.force) {
+          const backend = await ocrWorkerClient.syncBackendStatus();
+          return { success: true, backend };
+        }
         const modelId = settings.activeOcrModelId || OCR_MODEL_PRESETS[0]?.id || 'ppocr-v6-multilingual';
         const modelStatus = await ModelDbService.getModelStatus(modelId);
         if (modelStatus.status === 'ready') {

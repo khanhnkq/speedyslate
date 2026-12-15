@@ -12,6 +12,7 @@ import { OCR_MODEL_PRESETS } from '../shared/presets';
 let worker: Worker | null = null;
 let currentModelId: string | null = null;
 let activeBackend: OcrBackend | null = null;
+let lastRequestedUseWebGpu: boolean | null = null;
 let isInitializing = false;
 let offscreenQueue: Promise<any> = Promise.resolve();
 
@@ -61,6 +62,7 @@ function getWorker(): Worker {
     worker = null;
     currentModelId = null;
     activeBackend = null;
+    lastRequestedUseWebGpu = null;
   };
 
   return worker;
@@ -88,7 +90,7 @@ async function ensureModel(modelId?: string, useWebGpu = true): Promise<OcrBacke
     }
   }
 
-  if (currentModelId === targetId && activeBackend) {
+  if (currentModelId === targetId && activeBackend && lastRequestedUseWebGpu === useWebGpu) {
     return activeBackend;
   }
 
@@ -96,7 +98,9 @@ async function ensureModel(modelId?: string, useWebGpu = true): Promise<OcrBacke
     while (isInitializing) {
       await new Promise((r) => setTimeout(r, 60));
     }
-    if (currentModelId === targetId && activeBackend) return activeBackend;
+    if (currentModelId === targetId && activeBackend && lastRequestedUseWebGpu === useWebGpu) {
+      return activeBackend;
+    }
   }
 
   isInitializing = true;
@@ -124,6 +128,7 @@ async function ensureModel(modelId?: string, useWebGpu = true): Promise<OcrBacke
 
     currentModelId = targetId;
     activeBackend = (res.backend as OcrBackend) || 'wasm';
+    lastRequestedUseWebGpu = useWebGpu;
     return activeBackend;
   } catch (err: any) {
     DebugLogger.log('error', 'Offscreen:ensureModel', err.message, err);
@@ -200,8 +205,14 @@ async function handleOffscreenMessage(msg: any): Promise<any> {
 
           case 'OFFSCREEN_PROCESS_IMAGE': {
             const targetModelId = msg.modelId || currentModelId;
-            if (!currentModelId || !activeBackend || (targetModelId && currentModelId !== targetModelId)) {
-              await ensureModel(targetModelId, msg.useWebGpu ?? true);
+            const requestedWebGpu = msg.useWebGpu ?? true;
+            if (
+              !currentModelId ||
+              !activeBackend ||
+              (targetModelId && currentModelId !== targetModelId) ||
+              lastRequestedUseWebGpu !== requestedWebGpu
+            ) {
+              await ensureModel(targetModelId, requestedWebGpu);
             }
             const res = await runOcrOnImage(
               msg.dataUrl,
@@ -216,7 +227,12 @@ async function handleOffscreenMessage(msg: any): Promise<any> {
           }
 
           case 'OFFSCREEN_GET_STATUS': {
-            resolve({ success: true, backend: activeBackend ?? 'idle' });
+            resolve({
+              success: true,
+              backend: activeBackend ?? 'idle',
+              modelId: currentModelId,
+              useWebGpu: lastRequestedUseWebGpu
+            });
             break;
           }
 
@@ -227,6 +243,7 @@ async function handleOffscreenMessage(msg: any): Promise<any> {
             }
             currentModelId = null;
             activeBackend = null;
+            lastRequestedUseWebGpu = null;
             resolve({ success: true });
             break;
           }

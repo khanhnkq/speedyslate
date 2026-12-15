@@ -74,10 +74,71 @@ export class OcrWorkerClient {
 
   /** Which ONNX backend is currently active inside the worker. */
   public activeBackend: OcrBackend | null = null;
+  private lastRequestedUseWebGpu: boolean | null = null;
 
   /** True if running inside a Service Worker (Chrome), false if Event/Background Page (Firefox). */
   private get isServiceWorker(): boolean {
     return typeof Worker === 'undefined';
+  }
+
+  private async sendToOffscreen(payload: Record<string, any>, retries = 2): Promise<any> {
+    let lastError: any;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const resp = await browser.runtime.sendMessage(payload);
+        if (resp !== undefined) return resp;
+      } catch (err: any) {
+        lastError = err;
+        const msg = err?.message || '';
+        if (!msg.includes('Receiving end does not exist') && !msg.includes('Could not establish connection')) {
+          throw err;
+        }
+      }
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+      }
+    }
+    if (lastError) throw lastError;
+    return undefined;
+  }
+
+  /**
+   * Synchronize backend status with the live Offscreen Document (Chrome MV3)
+   * so Service Worker restarts never report stale 'idle' when WebGPU is already active.
+   */
+  async syncBackendStatus(): Promise<OcrBackend | 'idle'> {
+    if (!this.isServiceWorker) {
+      return this.activeBackend ?? 'idle';
+    }
+
+    const open = await isOffscreenOpen();
+    if (!open) {
+      this.currentModelId = null;
+      this.activeBackend = null;
+      this.lastRequestedUseWebGpu = null;
+      return 'idle';
+    }
+
+    if (this.activeBackend) {
+      return this.activeBackend;
+    }
+
+    try {
+      const resp: any = await this.sendToOffscreen({
+        target: 'OFFSCREEN_OCR',
+        action: 'OFFSCREEN_GET_STATUS'
+      }, 1);
+
+      if (resp?.success && (resp.backend === 'webgpu' || resp.backend === 'wasm')) {
+        this.activeBackend = resp.backend as OcrBackend;
+        if (resp.modelId) this.currentModelId = resp.modelId;
+        if (typeof resp.useWebGpu === 'boolean') this.lastRequestedUseWebGpu = resp.useWebGpu;
+        return this.activeBackend;
+      }
+    } catch {
+      // Offscreen document may be closing or not ready yet
+    }
+    return 'idle';
   }
 
   private nextReqId(): string {
@@ -120,6 +181,7 @@ export class OcrWorkerClient {
       this.worker = null;
       this.currentModelId = null;
       this.activeBackend = null;
+      this.lastRequestedUseWebGpu = null;
     };
 
     return this.worker;
@@ -136,20 +198,33 @@ export class OcrWorkerClient {
     });
   }
 
+  private async isCachedModelStillLive(modelId: string, useWebGpu: boolean): Promise<boolean> {
+    if (this.currentModelId !== modelId || !this.activeBackend || this.lastRequestedUseWebGpu !== useWebGpu) {
+      return false;
+    }
+    if (this.isServiceWorker && !(await isOffscreenOpen())) {
+      this.currentModelId = null;
+      this.activeBackend = null;
+      this.lastRequestedUseWebGpu = null;
+      return false;
+    }
+    return true;
+  }
+
   /**
    * Ensure the requested model is loaded inside the worker (or offscreen document).
    */
   async ensureModelLoaded(modelId: string, useWebGpu = true): Promise<OcrBackend> {
-    if (this.currentModelId === modelId && this.activeBackend) {
-      return this.activeBackend;
+    if (await this.isCachedModelStillLive(modelId, useWebGpu)) {
+      return this.activeBackend!;
     }
 
     if (this.isInitializing) {
       while (this.isInitializing) {
         await new Promise((r) => setTimeout(r, 60));
       }
-      if (this.currentModelId === modelId && this.activeBackend) {
-        return this.activeBackend;
+      if (await this.isCachedModelStillLive(modelId, useWebGpu)) {
+        return this.activeBackend!;
       }
     }
 
@@ -158,7 +233,7 @@ export class OcrWorkerClient {
       if (this.isServiceWorker) {
         // --- Chrome MV3: delegate to Offscreen Document ---
         await ensureOffscreen();
-        const resp: any = await browser.runtime.sendMessage({
+        const resp: any = await this.sendToOffscreen({
           target: 'OFFSCREEN_OCR',
           action: 'OFFSCREEN_INIT_MODEL',
           modelId,
@@ -171,6 +246,7 @@ export class OcrWorkerClient {
 
         this.currentModelId = modelId;
         this.activeBackend = resp.backend as OcrBackend;
+        this.lastRequestedUseWebGpu = useWebGpu;
         return this.activeBackend;
       } else {
         // --- Firefox MV3: direct Dedicated Worker ---
@@ -198,6 +274,7 @@ export class OcrWorkerClient {
         const backend: OcrBackend = (result as any).backend || (useWebGpu ? 'webgpu' : 'wasm');
         this.currentModelId = modelId;
         this.activeBackend = backend;
+        this.lastRequestedUseWebGpu = useWebGpu;
         return backend;
       }
     } catch (err: any) {
@@ -224,11 +301,11 @@ export class OcrWorkerClient {
       if (this.isServiceWorker) {
         // Chrome MV3: Offscreen Document takes care of fetching, creating bitmap, and running OCR
         await ensureOffscreen();
-        const resp: any = await browser.runtime.sendMessage({
+        const resp: any = await this.sendToOffscreen({
           target: 'OFFSCREEN_OCR',
           action: 'OFFSCREEN_PROCESS_IMAGE',
           modelId: this.currentModelId,
-          useWebGpu: this.activeBackend !== 'wasm',
+          useWebGpu: this.lastRequestedUseWebGpu ?? (this.activeBackend !== 'wasm'),
           dataUrl: params.dataUrl,
           imageUrl: params.imageUrl,
           width: params.width,
@@ -286,6 +363,7 @@ export class OcrWorkerClient {
   async resetForBackendChange(): Promise<void> {
     this.currentModelId = null;
     this.activeBackend = null;
+    this.lastRequestedUseWebGpu = null;
     if (this.isServiceWorker) {
       try {
         await browser.runtime.sendMessage({

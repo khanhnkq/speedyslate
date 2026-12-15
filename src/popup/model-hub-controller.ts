@@ -10,6 +10,7 @@ export class ModelHubController {
   private activeModelId: string;
   private onModelSelectedCallback: (modelId: string) => Promise<void>;
   private isDownloading: boolean = false;
+  private activeModelReady: boolean = false;
 
   constructor(
     container: HTMLElement,
@@ -27,6 +28,10 @@ export class ModelHubController {
 
   public setActiveModel(modelId: string): void {
     this.activeModelId = modelId;
+  }
+
+  public isActiveModelReady(): boolean {
+    return this.activeModelReady;
   }
 
   public async render(): Promise<void> {
@@ -139,6 +144,7 @@ export class ModelHubController {
 
   private updateActiveStatusBadge(downloadedMap: Map<string, { ready: boolean; sizeBytes: number }>): void {
     const activeInfo = downloadedMap.get(this.activeModelId);
+    this.activeModelReady = Boolean(activeInfo?.ready);
     if (activeInfo?.ready) {
       const mb = (activeInfo.sizeBytes / (1024 * 1024)).toFixed(1);
       this.statusBadge.className = 'status-val ready';

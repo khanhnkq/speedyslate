@@ -27,6 +27,8 @@ class PopupController {
   private inputTargetLang = document.getElementById('input-target-lang') as HTMLInputElement;
 
   private backendPollTimer: ReturnType<typeof setInterval> | null = null;
+  private isWarmingUp = false;
+  private hasAutoWarmedUp = false;
   private displayPrefs = new DisplayPrefsController();
   private providerForm!: ProviderFormController;
   private saveBtn = document.getElementById('btn-save-settings') as HTMLButtonElement;
@@ -48,12 +50,7 @@ class PopupController {
       async (newModelId) => {
         this.settings.activeOcrModelId = newModelId;
         await StorageService.saveSettings(this.settings);
-        browser.runtime
-          .sendMessage({ action: 'WARMUP_OCR' })
-          .then((resp: any) => {
-            if (resp?.backend) this.renderBackendBadge(resp.backend);
-          })
-          .catch(() => {});
+        this.triggerAutoWarmupIfNeeded(true);
       }
     );
 
@@ -102,11 +99,44 @@ class PopupController {
     }
   }
 
+  private triggerAutoWarmupIfNeeded(force = false): void {
+    if (this.isWarmingUp) return;
+    if (!force) {
+      if (this.hasAutoWarmedUp || this.settings.translationMode === 'vision_ai' || !this.modelHub.isActiveModelReady()) {
+        return;
+      }
+    }
+    this.isWarmingUp = true;
+    this.hasAutoWarmedUp = true;
+    this.renderBackendBadge('loading');
+    browser.runtime
+      .sendMessage({ action: 'WARMUP_OCR', ...(force ? { force: true } : {}) })
+      .then((resp: any) => {
+        this.renderBackendBadge(resp?.backend ?? 'idle');
+      })
+      .catch(() => {
+        this.renderBackendBadge('idle');
+      })
+      .finally(() => {
+        this.isWarmingUp = false;
+      });
+  }
+
   private startBackendStatusPolling(): void {
     const refresh = async () => {
       try {
         const resp: any = await browser.runtime.sendMessage({ action: 'GET_OCR_STATUS' });
-        this.renderBackendBadge(resp?.backend ?? 'idle');
+        const backend = resp?.backend ?? 'idle';
+        if (backend === 'idle') {
+          if (this.isWarmingUp) {
+            this.renderBackendBadge('loading');
+          } else {
+            this.renderBackendBadge('idle');
+            this.triggerAutoWarmupIfNeeded(false);
+          }
+        } else {
+          this.renderBackendBadge(backend);
+        }
         await this.debugTab?.loadDebugLogs(false);
       } catch {
         this.renderBackendBadge('idle');
@@ -126,6 +156,7 @@ class PopupController {
     const map: Record<string, { label: string; cls: string }> = {
       webgpu: { label: 'WebGPU', cls: 'backend-webgpu' },
       wasm: { label: 'WASM (CPU)', cls: 'backend-wasm' },
+      loading: { label: 'Đang nạp…', cls: 'backend-idle' },
       idle: { label: 'Chưa nạp', cls: 'backend-idle' }
     };
     const info = map[backend] ?? map['idle'];
@@ -145,6 +176,9 @@ class PopupController {
         tabPanes.forEach((p) => p.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById(targetId)?.classList.add('active');
+        if (targetId === 'tab-engine') {
+          this.triggerAutoWarmupIfNeeded(false);
+        }
       });
     });
   }
@@ -152,11 +186,15 @@ class PopupController {
   private attachEventListeners(): void {
     this.initTabs();
 
-    const onModeChange = () => {
+    const onModeChange = async () => {
       const mode = this.radioModeVision?.checked ? 'vision_ai' : 'hybrid_ocr';
       this.settings.translationMode = mode;
       this.applyModeUI(mode);
-      StorageService.saveSettings(this.settings);
+      await StorageService.saveSettings(this.settings);
+      if (mode === 'hybrid_ocr') {
+        this.hasAutoWarmedUp = false;
+        this.triggerAutoWarmupIfNeeded(false);
+      }
     };
     this.radioModeHybrid?.addEventListener('change', onModeChange);
     this.radioModeVision?.addEventListener('change', onModeChange);
@@ -164,11 +202,15 @@ class PopupController {
     this.webgpuToggle.addEventListener('change', async () => {
       this.settings.useWebGpu = this.webgpuToggle.checked;
       await StorageService.saveSettings(this.settings);
+      this.isWarmingUp = true;
+      this.renderBackendBadge('loading');
       try {
         const resp: any = await browser.runtime.sendMessage({ action: 'SET_WEBGPU' });
         this.renderBackendBadge(resp?.backend ?? 'idle');
       } catch {
         this.renderBackendBadge('idle');
+      } finally {
+        this.isWarmingUp = false;
       }
     });
 

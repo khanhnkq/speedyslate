@@ -147,6 +147,9 @@ export class OcrWorkerClient {
 
       if (this.isServiceWorker) {
         await ensureOffscreen();
+        if (epoch !== this.stateEpoch) {
+          throw new Error('OCR worker reset for backend change');
+        }
         const resp: any = await sendToOffscreen({
           target: 'OFFSCREEN_OCR',
           action: 'OFFSCREEN_INIT_MODEL',

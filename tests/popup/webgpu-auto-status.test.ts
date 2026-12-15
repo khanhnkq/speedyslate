@@ -44,53 +44,31 @@ function makeEl(id = '', tag = 'div'): any {
   const listeners = new Map<string, Function[]>();
   const classes = new Set<string>();
   return {
-    id,
-    tagName: tag.toUpperCase(),
-    className: '',
-    innerHTML: '',
-    textContent: '',
-    value: '',
-    checked: false,
-    disabled: false,
-    style: {} as Record<string, string>,
-    children: [] as any[],
+    id, tagName: tag.toUpperCase(), className: '', innerHTML: '', textContent: '', value: '',
+    checked: false, disabled: false, style: {} as Record<string, string>, children: [] as any[],
     classList: {
       add: (c: string) => classes.add(c),
       remove: (c: string) => classes.delete(c),
-      toggle: (c: string, force?: boolean) => {
-        if (force === true) classes.add(c);
-        else if (force === false) classes.delete(c);
-        else if (classes.has(c)) classes.delete(c);
-        else classes.add(c);
-      },
+      toggle: (c: string, f?: boolean) => { (f ?? !classes.has(c)) ? classes.add(c) : classes.delete(c); },
       contains: (c: string) => classes.has(c)
     },
-    appendChild(child: any) {
-      this.children.push(child);
-      return child;
-    },
+    appendChild(child: any) { this.children.push(child); return child; },
     getAttribute: (name: string) => (name === 'data-tab' ? id : null),
     closest: () => null,
     querySelector: (sel: string) => {
-      if (sel.includes('download')) {
-        if (!listeners.has('__dlBtn')) {
-          const btn = makeEl('', 'button');
-          listeners.set('__dlBtn', [() => btn]);
-        }
-        return listeners.get('__dlBtn')![0]();
+      if (!sel.includes('download')) return null;
+      if (!listeners.has('__dlBtn')) {
+        const btn = makeEl('', 'button');
+        listeners.set('__dlBtn', [() => btn]);
       }
-      return null;
+      return listeners.get('__dlBtn')![0]();
     },
     querySelectorAll: () => [],
     addEventListener(type: string, fn: Function) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
     },
     async dispatch(type: string, event: any = {}) {
-      for (const fn of listeners.get(type) ?? []) {
-        await fn({ target: this, stopPropagation() {}, ...event });
-      }
+      for (const fn of listeners.get(type) ?? []) await fn({ target: this, stopPropagation() {}, ...event });
     },
     focus() {}
   };
@@ -179,28 +157,48 @@ describe('Popup automatic WebGPU detection, sequencing & polling lifecycle', () 
     expect(elements.get('ocr-backend-badge').textContent).toBe('WebGPU');
   });
 
-  it('respects explicit useWebGpu: false and does NOT auto-warm when model is undownloaded or mode is vision_ai', async () => {
-    // Undownloaded model gate
-    getAllDownloadedModelsMock.mockResolvedValue(new Map());
-    sendMessageMock.mockImplementation(async (msg: any) => {
-      if (msg.action === 'GET_OCR_STATUS') return { success: true, backend: 'idle' };
-      if (msg.action === 'GET_DEBUG_LOGS') return { success: true, logs: [] };
-      return { success: true };
-    });
-
-    await import('../../src/popup/popup');
-    for (const fn of domReadyHandlers) fn();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(sendMessageMock.mock.calls.map(([m]) => m?.action)).not.toContain('WARMUP_OCR');
-    expect(elements.get('ocr-backend-badge').textContent).toBe('Chưa nạp');
-
-    // Explicit useWebGpu: false
+  const resetSubCase = () => {
     for (const fn of unloadHandlers) fn();
+    for (const fn of pagehideHandlers) fn();
     vi.resetModules();
     vi.clearAllMocks();
     domReadyHandlers = [];
     unloadHandlers = [];
+    pagehideHandlers = [];
     elements.clear();
+  };
+
+  it('respects explicit useWebGpu: false and does NOT auto-warm when model is undownloaded or mode is vision_ai', async () => {
+    // 1) Undownloaded model gate
+    getAllDownloadedModelsMock.mockResolvedValue(new Map());
+    sendMessageMock.mockImplementation(async (msg: any) =>
+      msg.action === 'GET_OCR_STATUS' ? { success: true, backend: 'idle' } : { success: true, logs: [] }
+    );
+    await import('../../src/popup/popup');
+    for (const fn of domReadyHandlers) fn();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sendMessageMock.mock.calls.map(([m]) => m?.action)).not.toContain('WARMUP_OCR');
+    expect(elements.get('ocr-backend-badge').textContent).toBe('Chưa nạp');
+
+    // 2) vision_ai suppression with ready downloaded model
+    resetSubCase();
+    getAllDownloadedModelsMock.mockResolvedValue(
+      new Map([['ppocr-v6-multilingual', { ready: true, sizeBytes: 25 * 1024 * 1024 }]])
+    );
+    storageGetMock.mockResolvedValue({
+      speedyslate_settings: { ...DEFAULT_SETTINGS, translationMode: 'vision_ai', useWebGpu: true }
+    });
+    sendMessageMock.mockImplementation(async (msg: any) =>
+      msg.action === 'GET_OCR_STATUS' ? { success: true, backend: 'idle' } : { success: true, logs: [] }
+    );
+    await import('../../src/popup/popup');
+    for (const fn of domReadyHandlers) fn();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sendMessageMock.mock.calls.map(([m]) => m?.action)).not.toContain('WARMUP_OCR');
+    expect(elements.get('ocr-backend-badge').textContent).toBe('Chưa nạp');
+
+    // 3) Explicit useWebGpu: false
+    resetSubCase();
     getAllDownloadedModelsMock.mockResolvedValue(
       new Map([['ppocr-v6-multilingual', { ready: true, sizeBytes: 25 * 1024 * 1024 }]])
     );
@@ -210,15 +208,37 @@ describe('Popup automatic WebGPU detection, sequencing & polling lifecycle', () 
     sendMessageMock.mockImplementation(async (msg: any) => {
       if (msg.action === 'GET_OCR_STATUS') return { success: true, backend: 'idle' };
       if (msg.action === 'WARMUP_OCR') return { success: true, backend: 'wasm' };
-      if (msg.action === 'GET_DEBUG_LOGS') return { success: true, logs: [] };
-      return { success: true };
+      return { success: true, logs: [] };
     });
-
     await import('../../src/popup/popup');
     for (const fn of domReadyHandlers) fn();
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 40));
     expect(elements.get('toggle-webgpu').checked).toBe(false);
     expect(elements.get('ocr-backend-badge').textContent).toBe('WASM (CPU)');
+
+    // 4) Disposed popup mid-poll must not trigger WARMUP_OCR or GET_DEBUG_LOGS after GET_OCR_STATUS resolves
+    resetSubCase();
+    let resolveInFlightStatus!: (v: any) => void;
+    getAllDownloadedModelsMock.mockResolvedValue(
+      new Map([['ppocr-v6-multilingual', { ready: true, sizeBytes: 25 * 1024 * 1024 }]])
+    );
+    storageGetMock.mockResolvedValue({
+      speedyslate_settings: { ...DEFAULT_SETTINGS, translationMode: 'hybrid_ocr', useWebGpu: true }
+    });
+    sendMessageMock.mockImplementation((msg: any) =>
+      msg.action === 'GET_OCR_STATUS'
+        ? new Promise((r) => { resolveInFlightStatus = r; })
+        : Promise.resolve({ success: true, logs: [] })
+    );
+    await import('../../src/popup/popup');
+    for (const fn of domReadyHandlers) fn();
+    await new Promise((r) => setTimeout(r, 30));
+    sendMessageMock.mockClear();
+    for (const fn of pagehideHandlers) fn();
+    resolveInFlightStatus({ success: true, backend: 'idle' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sendMessageMock.mock.calls.map(([m]) => m?.action)).not.toContain('WARMUP_OCR');
+    expect(sendMessageMock.mock.calls.map(([m]) => m?.action)).not.toContain('GET_DEBUG_LOGS');
   });
 
   it('does NOT drop a forced model switch during in-flight auto-warmup and protects webgpuToggle from stale warmup results (P1-4)', async () => {

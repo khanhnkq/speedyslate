@@ -255,6 +255,25 @@ describe('OcrWorkerClient WebGPU auto-detection, concurrency & Firefox safety', 
 
     expect(client.currentModelId).toBeNull();
     expect(client.activeBackend).toBeNull();
+
+    // Reset while Offscreen Document is being created must not dispatch superseded OFFSCREEN_INIT_MODEL
+    let resolveCreate!: () => void;
+    (globalThis as any).chrome = {
+      runtime: { id: 'speedyslate-test-env', getURL: (p: string) => `chrome-extension://test/${p}` },
+      offscreen: {
+        hasDocument: vi.fn().mockResolvedValue(false),
+        createDocument: vi.fn().mockImplementation(() => new Promise<void>((r) => { resolveCreate = r; }))
+      }
+    };
+    sendMessageMock.mockClear();
+    sendMessageMock.mockResolvedValue({ success: true, backend: 'webgpu' });
+
+    const createRaceInit = client.ensureModelLoaded('ppocr-v6-multilingual', true);
+    await new Promise((r) => setTimeout(r, 20));
+    await client.resetForBackendChange();
+    resolveCreate();
+    await expect(createRaceInit).rejects.toThrow(/reset/i);
+    expect(sendMessageMock.mock.calls.filter(([m]) => m?.action === 'OFFSCREEN_INIT_MODEL')).toHaveLength(0);
   });
 
   it('clears stale state on failed re-init and detects offscreen worker crash via syncBackendStatus (P2-2)', async () => {

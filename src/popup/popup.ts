@@ -149,6 +149,7 @@ class PopupController {
       this.isPollingInFlight = true;
       try {
         const resp: any = await browser.runtime.sendMessage({ action: 'GET_OCR_STATUS' });
+        if (this.isPollingDisposed) return;
         const backend = resp?.backend ?? 'idle';
         if (this.activeWarmupSeq !== null) {
           this.renderBackendBadge('loading');
